@@ -203,19 +203,36 @@ namespace
         return result;
     }
 
-    bool runShellCommand(const juce::String& cmd)
+    struct CmdResult
     {
+        bool success = false;
+        juce::String output;
+    };
+
+    CmdResult runShellCommandWithOutput(const juce::String& cmd)
+    {
+        CmdResult res;
         juce::ChildProcess proc;
        #if JUCE_WINDOWS
-        juce::StringArray args { "cmd.exe", "/c", cmd };
+        juce::StringArray args { "cmd.exe", "/c", cmd + " 2>&1" };
        #else
-        juce::StringArray args { "/bin/sh", "-c", cmd };
+        juce::StringArray args { "/bin/sh", "-c", cmd + " 2>&1" };
        #endif
         if (!proc.start(args, 0))
-            return false;
+        {
+            res.output = "Nie udalo sie uruchomic procesu";
+            return res;
+        }
 
+        res.output = proc.readAllProcessOutput();
         proc.waitForProcessToFinish(180000);
-        return proc.getExitCode() == 0;
+        res.success = (proc.getExitCode() == 0);
+        return res;
+    }
+
+    bool runShellCommand(const juce::String& cmd)
+    {
+        return runShellCommandWithOutput(cmd).success;
     }
 
     juce::String captureShellOutput(const juce::String& cmd)
@@ -234,6 +251,34 @@ namespace
         if (proc.getExitCode() == 0)
             return out;
         return {};
+    }
+
+    juce::String extractCleanErrorMessage(const juce::String& rawOutput)
+    {
+        auto lines = juce::StringArray::fromLines(rawOutput);
+        for (int i = lines.size() - 1; i >= 0; --i)
+        {
+            auto line = lines[i].trim();
+            if (line.containsIgnoreCase("ERROR:"))
+            {
+                int pos = line.indexOfIgnoreCase("ERROR:");
+                auto msg = line.substring(pos + 6).trim();
+                if (msg.length() > 95)
+                    msg = msg.substring(0, 92) + "...";
+                return msg;
+            }
+        }
+        for (int i = lines.size() - 1; i >= 0; --i)
+        {
+            auto line = lines[i].trim();
+            if (line.isNotEmpty())
+            {
+                if (line.length() > 95)
+                    line = line.substring(0, 92) + "...";
+                return line;
+            }
+        }
+        return "Nieznany blad yt-dlp";
     }
 
     juce::File findExecutableInSystemOrBin(const juce::File& binDir, const juce::String& baseName)
@@ -524,6 +569,7 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
 
     juce::String cmd = "\"" + ytdlp.getFullPathName() + "\""
         + " --no-playlist --no-part --force-overwrites --write-info-json"
+        + " --extractor-args \"youtube:player_client=web,default\""
         + ffmpegArg
         + denoArg
         + " -x --audio-format wav"
@@ -531,13 +577,14 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
         + " -o \"" + outTemplate + "\""
         + " \"" + url + "\"";
 
-    bool ok = runShellCommand(cmd);
+    auto cmdRes = runShellCommandWithOutput(cmd);
     auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 
-    if (!ok || wavFiles.isEmpty())
+    if (!cmdRes.success || wavFiles.isEmpty())
     {
+        auto errMsg = extractCleanErrorMessage(cmdRes.output);
         tempDir.deleteRecursively();
-        updateState("Blad pobierania - sprawdz link", false, false);
+        updateState("Blad: " + errMsg, false, false);
         return;
     }
 
