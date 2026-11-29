@@ -69,7 +69,7 @@ namespace
         std::regex reMin("^([A-Ga-g](?:#|b|sharp|flat)?)\\s*(?:m|min|minor)$", std::regex_constants::icase);
         if (std::regex_match(s, m, reMin))
         {
-            auto note = normalizeNote(juce::String(m[1].str()));
+            auto note = normalizeNote(juce::String(m.str(1)));
             if (note.isNotEmpty())
                 return note + "m";
         }
@@ -77,7 +77,7 @@ namespace
         std::regex reMaj("^([A-Ga-g](?:#|b|sharp|flat)?)\\s*(?:maj|major)?$", std::regex_constants::icase);
         if (std::regex_match(s, m, reMaj))
         {
-            auto note = normalizeNote(juce::String(m[1].str()));
+            auto note = normalizeNote(juce::String(m.str(1)));
             if (note.isNotEmpty())
                 return note;
         }
@@ -96,9 +96,9 @@ namespace
             std::smatch m;
             if (std::regex_search(s, m, re1) || std::regex_search(s, m, re2))
             {
-                double val = std::stod(m[1].str());
+                double val = std::stod(m.str(1));
                 if (val >= 40.0 && val <= 300.0)
-                    return juce::String(m[1].str());
+                    return juce::String(m.str(1));
             }
         }
         return {};
@@ -115,13 +115,13 @@ namespace
             std::smatch m;
             if (std::regex_search(s, m, reLabel))
             {
-                auto k = parseKeyToken(juce::String(m[1].str()));
+                auto k = parseKeyToken(juce::String(m.str(1)));
                 if (k.isNotEmpty())
                     return k;
             }
             if (std::regex_search(s, m, reInline))
             {
-                auto k = parseKeyToken(juce::String(m[1].str()));
+                auto k = parseKeyToken(juce::String(m.str(1)));
                 if (k.isNotEmpty())
                     return k;
             }
@@ -141,17 +141,17 @@ namespace
             std::smatch m;
             if (std::regex_search(s, m, reDetune))
             {
-                auto val = juce::String(m[1].str());
+                auto val = juce::String(m.str(1));
                 if (!val.startsWithChar('+') && !val.startsWithChar('-'))
                     val = "+" + val;
                 return val + "c";
             }
             if (std::regex_search(s, m, reCents))
-                return juce::String(m[1].str()) + "c";
+                return juce::String(m.str(1)) + "c";
 
             if (std::regex_search(s, m, reHz))
             {
-                int hz = std::stoi(m[1].str());
+                int hz = std::stoi(m.str(1));
                 if (hz != 440)
                     return juce::String(hz) + "Hz";
             }
@@ -191,7 +191,7 @@ namespace
             {
                 escaped = true;
             }
-            else if (ch == '\"')
+            else if (ch == '"')
             {
                 break;
             }

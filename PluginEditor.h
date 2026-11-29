@@ -1,6 +1,4 @@
 #pragma once
-
-#include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 
 class YouTubeToTrackAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -8,39 +6,25 @@ class YouTubeToTrackAudioProcessorEditor : public juce::AudioProcessorEditor,
                                            private juce::Timer
 {
 public:
-    explicit YouTubeToTrackAudioProcessorEditor (YouTubeToTrackAudioProcessor&);
+    explicit YouTubeToTrackAudioProcessorEditor(YouTubeToTrackAudioProcessor&);
     ~YouTubeToTrackAudioProcessorEditor() override;
 
-    void paint (juce::Graphics&) override;
+    void paint(juce::Graphics&) override;
     void resized() override;
-    void mouseDrag (const juce::MouseEvent& event) override;
-    void mouseDown (const juce::MouseEvent& event) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
 
 private:
+    void timerCallback() override;
+    void triggerDownloadFromInput();
+
     YouTubeToTrackAudioProcessor& audioProcessor;
 
-    juce::Label titleLabel;
-    juce::Label subtitleLabel;
     juce::TextEditor urlEditor;
-    juce::TextButton pasteButton { "Wklej i Pobierz" };
-    juce::TextButton downloadButton { "Pobierz" };
+    juce::TextButton actionButton;
+    juce::Rectangle<int> dragZoneBounds;
 
-    juce::Label statusLabel;
-    juce::Label tempoLabel;
-    juce::Label keyLabel;
-    juce::Label dragTileLabel;
-    juce::Label brandLabel;
+    YouTubeToTrackAudioProcessor::StateSnapshot cachedState;
+    float spinnerPhase { 0.0f };
 
-    juce::Rectangle<int> infoCardBounds;
-    juce::Rectangle<int> dragTileBounds;
-
-    juce::String currentReadyFile;
-    bool isDragHovered = false;
-    bool isBusyNow = false;
-    float spinnerAngle = 0.0f;
-
-    void startDownloadFromUI (const juce::String& url);
-    void timerCallback() override;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YouTubeToTrackAudioProcessorEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(YouTubeToTrackAudioProcessorEditor)
 };

@@ -1,38 +1,32 @@
 #pragma once
-
 #include <juce_audio_processors/juce_audio_processors.h>
-#include <atomic>
-
-struct PluginStateSnapshot
-{
-    bool isBusy = false;
-    bool toolsReady = false;
-    juce::String statusText;
-    juce::String titleText;
-    juce::String tempoText;
-    juce::String keyText;
-    juce::String readyFilePath;
-    juce::String readyFileName;
-};
+#include <juce_gui_basics/juce_gui_basics.h>
 
 class YouTubeToTrackAudioProcessor : public juce::AudioProcessor
 {
 public:
+    struct StateSnapshot
+    {
+        juce::String statusText { "Gotowy - wklej link z YouTube" };
+        bool isBusy { false };
+        bool isReady { false };
+        juce::String bpmText { "-" };
+        juce::String keyText { "-" };
+        juce::String detuneText;
+        juce::File readyFile;
+    };
+
     YouTubeToTrackAudioProcessor();
     ~YouTubeToTrackAudioProcessor() override;
 
-    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
-
-    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
-
-    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override;
 
     const juce::String getName() const override;
-
     bool acceptsMidi() const override;
     bool producesMidi() const override;
     bool isMidiEffect() const override;
@@ -40,48 +34,41 @@ public:
 
     int getNumPrograms() override;
     int getCurrentProgram() override;
-    void setCurrentProgram (int index) override;
-    const juce::String getProgramName (int index) override;
-    void changeProgramName (int index, const juce::String& newName) override;
+    void setCurrentProgram(int index) override;
+    const juce::String getProgramName(int index) override;
+    void changeProgramName(int index, const juce::String& newName) override;
 
-    void getStateInformation (juce::MemoryBlock& destData) override;
-    void setStateInformation (const void* data, int sizeInBytes) override;
+    void getStateInformation(juce::MemoryBlock& destData) override;
+    void setStateInformation(const void* data, int sizeInBytes) override;
 
-    void startDownload (const juce::String& rawUrl);
-    PluginStateSnapshot getStateSnapshot() const;
+    void startDownload(const juce::String& rawUrl);
+    StateSnapshot getStateSnapshot() const;
 
 private:
     class WorkerThread : public juce::Thread
     {
     public:
-        WorkerThread (YouTubeToTrackAudioProcessor& owner)
-            : juce::Thread ("YouTubeToTrackWorker"), processor (owner) {}
-
+        explicit WorkerThread(YouTubeToTrackAudioProcessor& p);
         void run() override;
-
     private:
         YouTubeToTrackAudioProcessor& processor;
     };
 
-    friend class WorkerThread;
-    WorkerThread workerThread { *this };
-
-    mutable juce::CriticalSection stateLock;
-    PluginStateSnapshot currentState;
-    juce::String pendingUrl;
-    std::atomic<bool> hasNewDownloadJob { false };
-
     juce::File getBinDirectory() const;
     juce::File getOutputDirectory() const;
-    bool checkToolsInstalled() const;
+
     void ensureToolsInstalled();
-    void processDownloadJob (const juce::String& url);
+    void processDownloadJob(const juce::String& url);
+    void updateState(const juce::String& status, bool busy, bool ready,
+                     const juce::String& bpm = {}, const juce::String& key = {},
+                     const juce::String& detune = {}, const juce::File& file = {});
 
-    static juce::String cleanYouTubeUrl (const juce::String& url);
-    static juce::String sanitizeFileName (const juce::String& name);
-    static int extractBpm (const juce::String& title, const juce::String& description);
-    static juce::String extractKey (const juce::String& title, const juce::String& description);
-    static juce::String extractDetune (const juce::String& title, const juce::String& description);
+    mutable juce::CriticalSection stateLock;
+    StateSnapshot currentState;
+    juce::String pendingUrl;
+    bool hasPendingJob { false };
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (YouTubeToTrackAudioProcessor)
+    WorkerThread worker;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(YouTubeToTrackAudioProcessor)
 };
