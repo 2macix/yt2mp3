@@ -1,11 +1,371 @@
+#include "PluginEditor.h"
+#include <cmath>
+
+namespace
+{
+    bool isSupportedAudioFile(const juce::String& path)
+    {
+        auto ext = juce::File(path).getFileExtension().toLowerCase();
+        return ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".ogg";
+    }
+
+    int noteNameToPitchClass(const juce::String& note)
+    {
+        auto n = note.trim();
+        if (n == "C") return 0;
+        if (n == "C#" || n == "Db") return 1;
+        if (n == "D") return 2;
+        if (n == "D#" || n == "Eb") return 3;
+        if (n == "E") return 4;
+        if (n == "F") return 5;
+        if (n == "F#" || n == "Gb") return 6;
+        if (n == "G") return 7;
+        if (n == "G#" || n == "Ab") return 8;
+        if (n == "A") return 9;
+        if (n == "A#" || n == "Bb") return 10;
+        if (n == "B") return 11;
+        return -1;
+    }
+
+    juce::String pitchClassToNoteName(int pc)
+    {
+        int idx = ((pc % 12) + 12) % 12;
+        switch (idx)
+        {
+            case 0:  return "C";
+            case 1:  return "C#";
+            case 2:  return "D";
+            case 3:  return "Eb";
+            case 4:  return "E";
+            case 5:  return "F";
+            case 6:  return "F#";
+            case 7:  return "G";
+            case 8:  return "Ab";
+            case 9:  return "A";
+            case 10: return "Bb";
+            case 11: return "B";
+            default: return "C";
+        }
+    }
+
+    juce::String formatKeyForDisplay(const juce::String& rawKey)
+    {
+        auto k = rawKey.trim();
+        if (k.isEmpty() || k == "-")
+            return k;
+
+        juce::String suffix;
+        int parenIdx = k.indexOf("(");
+        if (parenIdx > 0)
+        {
+            suffix = " " + k.substring(parenIdx).trim();
+            k = k.substring(0, parenIdx).trim();
+        }
+
+        if (k == "x")
+            return k + suffix;
+
+        bool isMinor = k.endsWithChar('m');
+        auto rootStr = isMinor ? k.dropLastCharacters(1) : k;
+        int pc = noteNameToPitchClass(rootStr);
+
+        if (pc < 0)
+            return (isMinor ? (rootStr + " minor") : (rootStr + " major")) + suffix;
+
+        if (isMinor)
+        {
+            auto relMajor = pitchClassToNoteName(pc + 3);
+            return rootStr + " minor / " + relMajor + " major" + suffix;
+        }
+        else
+        {
+            auto relMinor = pitchClassToNoteName(pc + 9);
+            return relMinor + " minor / " + rootStr + " major" + suffix;
+        }
+    }
+}
+
+YouTubeZapierdalaczAudioProcessorEditor::YouTubeZapierdalaczAudioProcessorEditor(YouTubeZapierdalaczAudioProcessor& p)
+    : AudioProcessorEditor(&p), audioProcessor(p)
+{
+    setSize(480, 340);
+
+    urlInput.setMultiLine(false);
+    urlInput.setReturnKeyStartsNewLine(false);
+    urlInput.setScrollbarsShown(false);
+    urlInput.setCaretVisible(true);
+    urlInput.setPopupMenuEnabled(true);
+    urlInput.setTextToShowWhenEmpty("Wklej link z YouTube (https://...)", juce::Colour(0xff6b7280));
+    urlInput.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff161822));
+    urlInput.setColour(juce::TextEditor::textColourId, juce::Colours::white);
+    urlInput.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff2a2e3f));
+    urlInput.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff7c5cff));
+    urlInput.setFont(juce::Font(juce::FontOptions(14.5f)));
+    urlInput.setBorder(juce::BorderSize<int>(8, 12, 8, 12));
+    urlInput.onReturnKey = [this] { triggerDownload(); };
+    urlInput.onTextChange = [this]
+    {
+        auto txt = urlInput.getText().trim();
+        if (!cachedState.isBusy && (txt.startsWithIgnoreCase("http://") || txt.startsWithIgnoreCase("https://")))
+            triggerDownload();
+    };
+    addAndMakeVisible(urlInput);
+
+    downloadButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff7c5cff));
+    downloadButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff6544eb));
+    downloadButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+    downloadButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff9ca3af));
+    downloadButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    downloadButton.onClick = [this] { triggerDownload(); };
+    addAndMakeVisible(downloadButton);
+
+    auto clip = juce::SystemClipboard::getTextFromClipboard().trim();
+    if (clip.startsWithIgnoreCase("http://") || clip.startsWithIgnoreCase("https://"))
+        urlInput.setText(clip, false);
+
+    cachedState = audioProcessor.getStateSnapshot();
+    startTimer(35);
+}
+
+YouTubeZapierdalaczAudioProcessorEditor::~YouTubeZapierdalaczAudioProcessorEditor()
+{
+    stopTimer();
+}
+
+void YouTubeZapierdalaczAudioProcessorEditor::triggerDownload()
+{
+    if (cachedState.isBusy)
+        return;
+
+    auto url = urlInput.getText().trim();
+    if (url.isEmpty())
+    {
+        auto clip = juce::SystemClipboard::getTextFromClipboard().trim();
+        if (clip.startsWithIgnoreCase("http://") || clip.startsWithIgnoreCase("https://"))
+        {
+            url = clip;
+            urlInput.setText(url, false);
+        }
+    }
+
+    audioProcessor.startDownload(url);
+}
+
+void YouTubeZapierdalaczAudioProcessorEditor::timerCallback()
+{
+    cachedState = audioProcessor.getStateSnapshot();
+
+    downloadButton.setEnabled(!cachedState.isBusy);
+    downloadButton.setButtonText(cachedState.isBusy ? "PRACUJE..." : "POBIERZ");
+    downloadButton.setColour(juce::TextButton::buttonColourId,
+                             cachedState.isBusy ? juce::Colour(0xff2a2e3f) : juce::Colour(0xff7c5cff));
+    downloadButton.setMouseCursor(cachedState.isBusy ? juce::MouseCursor::NormalCursor
+                                                     : juce::MouseCursor::PointingHandCursor);
+
+    if (cachedState.isReady)
+    {
+        pulsePhase += 0.14f;
+        if (pulsePhase > juce::MathConstants<float>::twoPi)
+            pulsePhase -= juce::MathConstants<float>::twoPi;
+    }
+    else
+    {
+        pulsePhase = 0.0f;
+    }
+
+    repaint();
+}
+
+void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    juce::ColourGradient bgGrad(juce::Colour(0xff12131c), 0.0f, 0.0f,
+                                juce::Colour(0xff0b0c12), 0.0f, static_cast<float>(getHeight()), false);
+    g.setGradientFill(bgGrad);
+    g.fillAll();
+
+    g.setColour(juce::Colour(0xff7c5cff));
+    g.fillRect(0, 0, getWidth(), 3);
+
+    g.setColour(juce::Colours::white);
+    g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
+    g.drawText("YOUTUBE ZAPIERDALACZ", 20, 14, 340, 24, juce::Justification::centredLeft);
+
+    g.setColour(juce::Colour(0xff8b92a8));
+    g.setFont(juce::Font(juce::FontOptions(11.5f)));
+    g.drawText("24-bit / 48 kHz WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
+
+    g.setColour(cachedState.isBusy ? juce::Colour(0xfff59e0b)
+                                   : (cachedState.isReady ? juce::Colour(0xff10b981) : juce::Colour(0xff4b5563)));
+    g.fillEllipse(static_cast<float>(getWidth() - 32), 22.0f, 10.0f, 10.0f);
+
+    auto metaCard = juce::Rectangle<float>(20.0f, 118.0f, static_cast<float>(getWidth() - 40), 74.0f);
+    g.setColour(juce::Colour(0xff161822));
+    g.fillRoundedRectangle(metaCard, 10.0f);
+    g.setColour(juce::Colour(0xff262a3a));
+    g.drawRoundedRectangle(metaCard, 10.0f, 1.0f);
+
+    float splitX = 185.0f;
+    g.setColour(juce::Colour(0xff262a3a));
+    g.drawLine(splitX, 130.0f, splitX, 180.0f, 1.0f);
+
+    g.setColour(juce::Colour(0xff8b92a8));
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    g.drawText("TEMPO", 36, 126, 135, 16, juce::Justification::centredLeft);
+    g.drawText("TONACJA", static_cast<int>(splitX) + 16, 126, 240, 16, juce::Justification::centredLeft);
+
+    g.setColour(juce::Colours::white);
+    g.setFont(juce::Font(juce::FontOptions(17.5f, juce::Font::bold)));
+    g.drawText(cachedState.bpmText, 36, 148, 138, 28, juce::Justification::centredLeft);
+
+    auto keyDisplay = formatKeyForDisplay(cachedState.keyText);
+    g.setFont(juce::Font(juce::FontOptions(keyDisplay.length() > 18 ? 14.5f : 16.5f, juce::Font::bold)));
+    g.drawText(keyDisplay, static_cast<int>(splitX) + 16, 148, getWidth() - static_cast<int>(splitX) - 42, 28, juce::Justification::centredLeft, true);
+
+    auto dropRect = dragAreaBounds.toFloat();
+    float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
+
+    if (isFileDraggedOver)
+    {
+        g.setColour(juce::Colour(0xff7c5cff).withAlpha(0.24f));
+        g.fillRoundedRectangle(dropRect, 10.0f);
+        g.setColour(juce::Colour(0xff9d84ff));
+        g.drawRoundedRectangle(dropRect, 10.0f, 2.0f);
+
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+        g.drawText("Upusc plik audio aby sprawdzic Tempo i Tonacje", dragAreaBounds, juce::Justification::centred);
+    }
+    else if (cachedState.isReady && cachedState.readyFile.existsAsFile())
+    {
+        float bgAlpha = 0.14f + 0.16f * pulse + (isHoveringDragZone ? 0.08f : 0.0f);
+        float borderAlpha = 0.45f + 0.55f * pulse;
+
+        g.setColour(juce::Colour(0xff10b981).withAlpha(bgAlpha));
+        g.fillRoundedRectangle(dropRect, 10.0f);
+
+        g.setColour(juce::Colour(0xff10b981).withAlpha(borderAlpha));
+        g.drawRoundedRectangle(dropRect, 10.0f, isHoveringDragZone ? 2.4f : (1.4f + 1.0f * pulse));
+
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::bold)));
+        g.drawText(cachedState.readyFile.getFileName(),
+                   dragAreaBounds.reduced(14, 0).withTrimmedBottom(20),
+                   juce::Justification::centred, true);
+
+        g.setColour(juce::Colour(0xff6ee7b7));
+        g.setFont(juce::Font(juce::FontOptions(11.5f)));
+        g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
+                   dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
+juce::Justification::centred);
+}
+else
+{
+g.setColour(juce::Colour(0xff161822));
+g.fillRoundedRectangle(dropRect, 10.0f);
+g.setColour(juce::Colour(0xff262a3a));
+g.drawRoundedRectangle(dropRect, 10.0f, 1.0f);
+g.setColour(juce::Colour(0xff9ca3af));
+g.setFont(juce::Font(juce::FontOptions(13.0f)));
+g.drawText(cachedState.statusText, dragAreaBounds.reduced(12, 0), juce::Justification::centred);
+}
+g.setColour(juce::Colour(0xff4b5563));
+g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+g.drawText(juce::String::fromUTF8("FFsociety\xC2\xAE"), 20, getHeight() - 22, getWidth() - 40, 16, juce::Justification::centredRight);
+}
+void YouTubeZapierdalaczAudioProcessorEditor::resized()
+{
+urlInput.setBounds(20, 66, getWidth() - 138, 38);
+downloadButton.setBounds(getWidth() - 108, 66, 88, 38);
+dragAreaBounds = juce::Rectangle(20, 206, getWidth() - 40, 74);
+}
+void YouTubeZapierdalaczAudioProcessorEditor::mouseDown(const juce::MouseEvent&)
+{
+dragStartedInGesture = false;
+}
+void YouTubeZapierdalaczAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
+{
+if (dragStartedInGesture)
+return;
+if (cachedState.isReady && cachedState.readyFile.existsAsFile()
+&& dragAreaBounds.contains(event.getMouseDownPosition())
+&& event.getDistanceFromDragStart() > 4)
+{
+dragStartedInGesture = true;
+juce::StringArray files;
+files.add(cachedState.readyFile.getFullPathName());
+performExternalDragDropOfFiles(files, false);
+}
+}
+void YouTubeZapierdalaczAudioProcessor::mouseUp(const juce::MouseEvent&) {}
+void YouTubeZapierdalaczAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
+{
+dragStartedInGesture = false;
+}
+void YouTubeZapierdalaczAudioProcessorEditor::mouseMove(const juce::MouseEvent& event)
+{
+bool over = cachedState.isReady && cachedState.readyFile.existsAsFile() && dragAreaBounds.contains(event.getPosition());
+if (over != isHoveringDragZone)
+{
+isHoveringDragZone = over;
+setMouseCursor(over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+repaint();
+}
+}
+void YouTubeZapierdalaczAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
+{
+dragStartedInGesture = false;
+if (isHoveringDragZone)
+{
+isHoveringDragZone = false;
+setMouseCursor(juce::MouseCursor::NormalCursor);
+repaint();
+}
+}
+bool YouTubeZapierdalaczAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
+{
+for (const auto& f : files)
+if (isSupportedAudioFile(f))
+return true;
+return false;
+}
+void YouTubeZapierdalaczAudioProcessorEditor::fileDragEnter(const juce::StringArray&, int, int)
+{
+isFileDraggedOver = true;
+repaint();
+}
+void YouTubeZapierdalaczAudioProcessorEditor::fileDragExit(const juce::StringArray&)
+{
+isFileDraggedOver = false;
+repaint();
+}
+void YouTubeZapierdalaczAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
+{
+isFileDraggedOver = false;
+repaint();
+for (const auto& f : files)
+{
+if (isSupportedAudioFile(f))
+{
+audioProcessor.analyzeLocalFile(juce::File(f));
+break;
+}
+}
+}
+*(Uwaga: usuń nadmiarową linijkę `void YouTubeZapierdalaczAudioProcessor::mouseUp(const juce::MouseEvent&) {}` tuż przed `void YouTubeZapierdalaczAudioProcessorEditor::mouseUp` w `PluginEditor.cpp`).*
+
+---
+
+### Krok 3: Przywróć `PluginProcessor.cpp` (stary, sprawdzony kod z poprawionym folderem Pobrane, tempem i tonacją — bez żadnego `min/max` ani lambd)
+
+Otwórz **`PluginProcessor.cpp`**, zaznacz całość (`Ctrl + A`), usuń i wklej:
+
+```cpp
 #if defined(_WIN32) || defined(_WIN64)
  #ifndef NOMINMAX
   #define NOMINMAX
  #endif
  #include <windows.h>
  #include <shlobj.h>
- #undef min
- #undef max
 #endif
 
 #include "PluginProcessor.h"
@@ -138,64 +498,30 @@ namespace
         return {};
     }
 
-    int runProcessWithLiveProgress(const juce::StringArray& args, juce::String& outputOut,
-                                   const std::function<void(double, float)>& onTick,
-                                   const juce::File& stageFile = juce::File())
+    int runProcessWithLiveTimer(const juce::StringArray& args, juce::String& outputOut,
+                                const std::function<void(double)>& onTick)
     {
         juce::ChildProcess proc;
         if (!proc.start(args, 0))
             return -1;
 
         const double startSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
-        float lastPct = -1.0f;
-        std::regex pctRegex("download\\]\\s+(\\d+(?:\\.\\d+)?)%");
-        juce::HeapBlock<char> buf(512, true);
-
         while (proc.isRunning())
         {
-            int bytesRead = proc.readProcessOutput(buf.get(), 511);
-            if (bytesRead > 0)
-            {
-                buf.get()[bytesRead] = '\0';
-                juce::String chunk(buf.get());
-                outputOut << chunk;
-
-                std::string s = chunk.toStdString();
-                std::smatch m;
-                if (std::regex_search(s, m, pctRegex))
-                {
-                    float val = std::stof(m.str(1)) / 100.0f;
-                    lastPct = juce::jlimit(0.0f, 1.0f, val);
-                }
-                else if (chunk.contains("ExtractAudio"))
-                {
-                    lastPct = 1.0f;
-                }
-            }
-
-            if (stageFile.existsAsFile())
-            {
-                auto st = stageFile.loadFileAsString().trim();
-                if (st.isNotEmpty())
-                    lastPct = juce::jlimit(0.0f, 1.0f, st.getFloatValue());
-            }
-
             double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
             if (onTick)
-                onTick(elapsed, lastPct);
-
-            if (bytesRead <= 0)
-                juce::Thread::sleep(80);
+                onTick(elapsed);
+            juce::Thread::sleep(100);
         }
 
-        outputOut << proc.readAllProcessOutput();
+        outputOut = proc.readAllProcessOutput();
         proc.waitForProcessToFinish(5000);
         return (int) proc.getExitCode();
     }
 
     int runProcessDirect(const juce::StringArray& args, juce::String& outputOut)
     {
-        return runProcessWithLiveProgress(args, outputOut, nullptr);
+        return runProcessWithLiveTimer(args, outputOut, nullptr);
     }
 
     juce::String captureShellOutput(const juce::String& cmd)
@@ -295,32 +621,28 @@ namespace
        #if JUCE_WINDOWS
         return binDir.getChildFile("essentia_env").getChildFile("Scripts").getChildFile("python.exe");
        #else
-return binDir.getChildFile("essentia_env").getChildFile("bin").getChildFile("python");
-#endif
-}
-bool isAnalyzerEnvReady(const juce::File& binDir)
-{
-auto pyExe = getAnalyzerPythonExecutable(binDir);
-if (!pyExe.existsAsFile())
-return false;
-juce::String out;
-return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
-}
-void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile, const juce::File& stageFile)
-{
-juce::String script;
-script << "import os, sys, tempfile, traceback\n"
-<< "os.environ['NUMBA_CACHE_DIR'] = tempfile.gettempdir()\n"
-<< "os.environ['MPLCONFIGDIR'] = tempfile.gettempdir()\n"
+        return binDir.getChildFile("essentia_env").getChildFile("bin").getChildFile("python");
+       #endif
+    }
+
+    bool isAnalyzerEnvReady(const juce::File& binDir)
+    {
+        auto pyExe = getAnalyzerPythonExecutable(binDir);
+        if (!pyExe.existsAsFile())
+            return false;
+
+        juce::String out;
+        return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
+    }
+
+    void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+    {
+        juce::String script;
+        script << "import os, sys, tempfile, traceback\n"
+               << "os.environ['NUMBA_CACHE_DIR'] = tempfile.gettempdir()\n"
+               << "os.environ['MPLCONFIGDIR'] = tempfile.gettempdir()\n"
 << "res_path = r'" << resultFile.getFullPathName() << "'\n"
-<< "stg_path = r'" << stageFile.getFullPathName() << "'\n"
-<< "def set_stg(v):\n"
-<< "    try:\n"
-<< "        open(stg_path, 'w', encoding='utf-8').write(str(v))\n"
-<< "    except Exception:\n"
-<< "        pass\n"
 << "try:\n"
-<< "    set_stg(0.15)\n"
 << "    import numpy as np, soundfile as sf, librosa\n"
 << "    from scipy.signal import butter, sosfilt\n"
 << "    path = open(r'" << scriptFile.getSiblingFile("target_audio.txt").getFullPathName() << "', 'r', encoding='utf-8').read().strip()\n"
@@ -333,7 +655,6 @@ script << "import os, sys, tempfile, traceback\n"
 << "    if sr != 22050:\n"
 << "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
 << "        sr = 22050\n"
-<< "    set_stg(0.40)\n"
 << "    y_harm, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
 << "    hop = 256\n"
 << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=40.0, fmax=250.0, n_mels=32)\n"
@@ -367,7 +688,6 @@ script << "import os, sys, tempfile, traceback\n"
 << "    bpm_val = fine_bpm\n"
 << "    if bpm_val > 208.0:\n"
 << "        bpm_val *= 0.5\n"
-<< "    set_stg(0.72)\n"
 << "    sos_sub = butter(6, 115.0, btype='lowpass', fs=sr, output='sos')\n"
 << "    y_sub = sosfilt(sos_sub, y_harm).astype(np.float32)\n"
 << "    sos_mid = butter(6, (95.0, 2600.0), btype='bandpass', fs=sr, output='sos')\n"
@@ -402,7 +722,6 @@ script << "import os, sys, tempfile, traceback\n"
 << "        s_min = float(np.corrcoef(cv, np.roll(shaath_min, i)).item(1)) + 0.22 * b_root + 0.14 * b_edge - 0.12 * b_subdom + 0.10 * (b3 - m3) + 0.03\n"
 << "        if s_min > best_score:\n"
 << "            best_score, best_key = s_min, note + 'm'\n"
-<< "    set_stg(1.0)\n"
 << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
 << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
 << "except Exception:\n"
@@ -410,7 +729,7 @@ script << "import os, sys, tempfile, traceback\n"
 scriptFile.replaceWithText(script);
 }
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
-const std::function<void(double, float)>& onTick = nullptr)
+const std::function<void(double)>& onTick = nullptr)
 {
 AudioAnalysisResult res;
 if (!audioFile.existsAsFile())
@@ -418,17 +737,14 @@ return res;
 auto pyExe = getAnalyzerPythonExecutable(binDir);
 auto scriptFile = binDir.getChildFile("analyze_audio.py");
 auto resultFile = binDir.getChildFile("analysis_result.txt");
-auto stageFile = binDir.getChildFile("analysis_stage.txt");
 auto targetTxtFile = binDir.getChildFile("target_audio.txt");
 resultFile.deleteFile();
-stageFile.deleteFile();
 targetTxtFile.replaceWithText(audioFile.getFullPathName());
-writeAudioAnalyzerScript(scriptFile, resultFile, stageFile);
+writeAudioAnalyzerScript(scriptFile, resultFile);
 if (!pyExe.existsAsFile())
 return res;
 juce::String out;
-runProcessWithLiveProgress({ pyExe.getFullPathName(), scriptFile.getFullPathName() }, out, onTick, stageFile);
-stageFile.deleteFile();
+runProcessWithLiveTimer({ pyExe.getFullPathName(), scriptFile.getFullPathName() }, out, onTick);
 if (!resultFile.existsAsFile())
 return res;
 auto resText = resultFile.loadFileAsString();
@@ -472,35 +788,12 @@ logOut << "Tar exit: " << tCode << " " << tarOut << "\n\n";
 zipFile.deleteFile();
 }
 #endif
-struct TickHandlers
+struct StatusTickHelper
 {
-static void onLocalAnalysis(YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float stagePct)
-{
-double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
-float p = stagePct >= 0.0f ? stagePct : std::min<float>(0.92f, static_cast(elapsed / 4.0));
-int pctInt = juce::roundToInt(p * 100.0f);
-self->setProgressStatus("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", p);
-}
-static void onMeta(YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float)
+static void call(YouTubeZapierdalaczAudioProcessor* self, double startSec, const char* prefix, double)
 {
 double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
-float p = std::min<float>(0.10f, static_cast(elapsed * 0.03));
-int pctInt = juce::roundToInt(p * 100.0f);
-self->setProgressStatus("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", p);
-}
-static void onDownload(YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float dlPct)
-{
-double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
-float p = dlPct >= 0.0f ? (0.10f + 0.65f * dlPct) : std::min<float>(0.70f, 0.10f + static_cast(elapsed * 0.06));
-int pctInt = juce::roundToInt(p * 100.0f);
-self->setProgressStatus("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", p);
-}
-static void onAnalysis(YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float stgPct)
-{
-double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
-float p = stgPct >= 0.0f ? (0.75f + 0.25f * stgPct) : std::min<float>(0.98f, 0.76f + static_cast(elapsed * 0.02));
-int pctInt = juce::roundToInt(p * 100.0f);
-self->setProgressStatus("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", p);
+self->setStatusLine(juce::String(prefix) + " (" + juce::String(elapsed, 1) + " s)");
 }
 };
 }
@@ -575,12 +868,11 @@ auto fallback = juce::File::getSpecialLocation(juce::File::userHomeDirectory).ge
 fallback.createDirectory();
 return fallback;
 }
-void YouTubeZapierdalaczAudioProcessor::setProgressStatus(const juce::String& status, float progressVal)
+void YouTubeZapierdalaczAudioProcessor::setStatusLine(const juce::String& status)
 {
-updateState(status, true, false, progressVal);
+updateState(status, true, false);
 }
 void YouTubeZapierdalaczAudioProcessor::updateState(const juce::String& status, bool busy, bool ready,
-float progressVal,
 const juce::String& bpm, const juce::String& key,
 const juce::File& file)
 {
@@ -588,7 +880,6 @@ const juce::ScopedLock sl(stateLock);
 currentState.statusText = status;
 currentState.isBusy = busy;
 currentState.isReady = ready;
-currentState.progress = progressVal;
 if (bpm.isNotEmpty()) currentState.bpmText = bpm;
 if (key.isNotEmpty()) currentState.keyText = key;
 if (file.existsAsFile()) currentState.readyFile = file;
@@ -603,15 +894,14 @@ void YouTubeZapierdalaczAudioProcessor::startDownload(const juce::String& rawUrl
 auto cleaned = cleanUrl(rawUrl);
 if (cleaned.isEmpty())
 {
-updateState("Wklej poprawny link https://...", false, false, 0.0f);
+updateState("Wklej poprawny link https://...", false, false);
 return;
 }
 {
 const juce::ScopedLock sl(stateLock);
-currentState.statusText = "Pobieranie... 0% (0.0 s)";
+currentState.statusText = "Pobieranie... (0.0 s)";
 currentState.isBusy = true;
 currentState.isReady = false;
-currentState.progress = 0.02f;
 currentState.bpmText = "-";
 currentState.keyText = "-";
 currentState.readyFile = juce::File();
@@ -626,10 +916,9 @@ if (!file.existsAsFile())
 return;
 {
 const juce::ScopedLock sl(stateLock);
-currentState.statusText = "Analiza tempa i tonacji... 0% (0.0 s)";
+currentState.statusText = "Analiza tempa i tonacji... (0.0 s)";
 currentState.isBusy = true;
 currentState.isReady = false;
-currentState.progress = 0.05f;
 currentState.bpmText = "-";
 currentState.keyText = "-";
 currentState.readyFile = juce::File();
@@ -644,12 +933,12 @@ const double jobStartSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
 auto binDir = getBinDirectory();
 if (!isAnalyzerEnvReady(binDir) && !gInstallAttemptedInSession)
 ensureToolsInstalled();
-auto tickLocalAnalysis = std::bind(&TickHandlers::onLocalAnalysis, this, jobStartSec, std::placeholders::_1, std::placeholders::_2);
+auto tickAnalysis = std::bind(&StatusTickHelper::call, this, jobStartSec, "Analiza tempa i tonacji...", std::placeholders::_1);
 auto name = file.getFileNameWithoutExtension();
 auto textBpm = extractBpmFromText(name, {});
 auto textDetune = extractDetuneFromText(name, {});
-tickLocalAnalysis(0.0, 0.05f);
-AudioAnalysisResult dsp = analyzeAudioWithLibrosa(binDir, file, tickLocalAnalysis);
+tickAnalysis(0.0);
+AudioAnalysisResult dsp = analyzeAudioWithLibrosa(binDir, file, tickAnalysis);
 juce::String bpmDisplay = "-";
 if (textBpm.isNotEmpty())
 bpmDisplay = textBpm + " BPM";
@@ -660,7 +949,7 @@ if (dsp.key.isNotEmpty())
 keyDisplay = textDetune.isNotEmpty() ? (dsp.key + " (" + textDetune + ")") : dsp.key;
 else if (textDetune.isNotEmpty())
 keyDisplay = "x (" + textDetune + ")";
-updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, 1.0f, bpmDisplay, keyDisplay, file);
+updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, bpmDisplay, keyDisplay, file);
 }
 void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
 {
@@ -674,13 +963,11 @@ auto uv = findExecutableInSystemOrBin(binDir, "uv");
 auto essPy = getAnalyzerPythonExecutable(binDir);
 if (ytdlp.existsAsFile() && ffmpeg.existsAsFile() && deno.existsAsFile() && isAnalyzerEnvReady(binDir))
 {
-writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"),
-binDir.getChildFile("analysis_result.txt"),
-binDir.getChildFile("analysis_stage.txt"));
-updateState("Gotowy - wklej link lub upusc plik audio", false, false, 0.0f);
+writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"), binDir.getChildFile("analysis_result.txt"));
+updateState("Gotowy - wklej link lub upusc plik audio", false, false);
 return;
 }
-updateState("Instalacja narzedzi audio (jednorazowo)...", true, false, 0.25f);
+updateState("Instalacja narzedzi audio (jednorazowo)...", true, false);
 auto binPath = binDir.getFullPathName();
 juce::String installLog;
 juce::String dummyOut;
@@ -769,7 +1056,7 @@ uv = findExecutableInSystemOrBin(binDir, "uv");
 #endif
 if (uv.existsAsFile() && !isAnalyzerEnvReady(binDir))
 {
-updateState("Instalacja silnika analizy (librosa)...", true, false, 0.65f);
+updateState("Instalacja silnika analizy (librosa)...", true, false);
 auto envDir = binDir.getChildFile("essentia_env");
 juce::String venvOut, pipOut;
 if (!essPy.existsAsFile())
@@ -782,10 +1069,8 @@ installLog << "Pip out: " << pipOut << "\n\n";
 }
 if (installLog.isNotEmpty())
 binDir.getChildFile("install_log.txt").replaceWithText(installLog);
-writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"),
-binDir.getChildFile("analysis_result.txt"),
-binDir.getChildFile("analysis_stage.txt"));
-updateState("Gotowy - wklej link lub upusc plik audio", false, false, 0.0f);
+writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"), binDir.getChildFile("analysis_result.txt"));
+updateState("Gotowy - wklej link lub upusc plik audio", false, false);
 }
 void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& url)
 {
@@ -805,16 +1090,15 @@ deno = findExecutableInSystemOrBin(binDir, "deno");
 }
 if (!ytdlp.existsAsFile())
 {
-updateState("Brak yt-dlp - sprawdz internet", false, false, 0.0f);
+updateState("Brak yt-dlp - sprawdz internet", false, false);
 return;
 }
 auto jobId = "ytz_" + juce::String(juce::Time::currentTimeMillis());
 auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(jobId);
 tempDir.createDirectory();
-auto tickMeta = std::bind(&TickHandlers::onMeta, this, jobStartSec, std::placeholders::_1, std::placeholders::_2);
-auto tickDownload = std::bind(&TickHandlers::onDownload, this, jobStartSec, std::placeholders::_1, std::placeholders::_2);
-auto tickAnalysis = std::bind(&TickHandlers::onAnalysis, this, jobStartSec, std::placeholders::_1, std::placeholders::_2);
-tickMeta(0.0, 0.0f);
+auto tickDownload = std::bind(&StatusTickHelper::call, this, jobStartSec, "Pobieranie...", std::placeholders::_1);
+auto tickAnalysis = std::bind(&StatusTickHelper::call, this, jobStartSec, "Analiza tempa i tonacji...", std::placeholders::_1);
+tickDownload(0.0);
 auto titleFile = tempDir.getChildFile("title.txt");
 auto descFile = tempDir.getChildFile("desc.txt");
 juce::StringArray metaArgs;
@@ -836,15 +1120,15 @@ metaArgs.add("before_dl:%(description)s");
 metaArgs.add(descFile.getFullPathName());
 metaArgs.add(url);
 juce::String metaOut;
-runProcessWithLiveProgress(metaArgs, metaOut, tickMeta);
+runProcessWithLiveTimer(metaArgs, metaOut, tickDownload);
 juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
 juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
 auto bpm = extractBpmFromText(titleText, descText);
-auto detune = extractDetuneFromText(titleText, descText);
+auto detune = extractDetune
+FromText(titleText, descText);
 auto tempOutTemplate = tempDir.getChildFile("%(title)s.%(ext)s").getFullPathName();
 juce::StringArray dlArgs;
 dlArgs.add(ytdlp.getFullPathName());
-dlArgs.add("--newline");
 dlArgs.add("--no-playlist");
 dlArgs.add("--no-part");
 dlArgs.add("--force-overwrites");
@@ -868,17 +1152,17 @@ dlArgs.add("-o");
 dlArgs.add(tempOutTemplate);
 dlArgs.add(url);
 juce::String dlOut;
-int exitCode = runProcessWithLiveProgress(dlArgs, dlOut, tickDownload);
+int exitCode = runProcessWithLiveTimer(dlArgs, dlOut, tickDownload);
 auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 if (exitCode != 0 || wavFiles.isEmpty())
 {
 tempDir.deleteRecursively();
-updateState("Blad pobierania - sprawdz link", false, false, 0.0f);
+updateState("Blad pobierania - sprawdz link", false, false);
 return;
 }
 auto tempWav = wavFiles.getFirst();
 auto baseSanitizedTitle = tempWav.getFileNameWithoutExtension();
-tickAnalysis(0.0, 0.0f);
+tickAnalysis(0.0);
 AudioAnalysisResult dsp = analyzeAudioWithLibrosa(binDir, tempWav, tickAnalysis);
 juce::StringArray metaParts;
 juce::String bpmDisplay = "-";
@@ -916,10 +1200,10 @@ moved = tempWav.copyFileTo(finalFile);
 tempDir.deleteRecursively();
 if (!moved || !finalFile.existsAsFile())
 {
-updateState("Blad zapisu w Pobrane", false, false, 0.0f);
+updateState("Blad zapisu w Pobrane", false, false);
 return;
 }
-updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, 1.0f, bpmDisplay, keyDisplay, finalFile);
+updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, bpmDisplay, keyDisplay, finalFile);
 }
 const juce::String YouTubeZapierdalaczAudioProcessor::getName() const { return "YouTube Zapierdalacz"; }
 bool YouTubeZapierdalaczAudioProcessor::acceptsMidi() const { return false; }
