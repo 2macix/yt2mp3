@@ -138,21 +138,21 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
 
     if (cachedState.isReady && cachedState.readyFile.existsAsFile())
     {
-        float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
-        auto baseBg = juce::Colour(0xff132a22);
-        auto brightBg = juce::Colour(0xff1e4d3b);
-        auto fillCol = baseBg.interpolatedWith(brightBg, isHoveringDragZone ? 1.0f : pulse);
+        float wave = 0.5f + 0.5f * std::sin(pulsePhase);
+        auto fillCol = juce::Colour(0xff132920).interpolatedWith(juce::Colour(0xff1e4736), wave * 0.75f);
+        if (isHoveringDragZone)
+            fillCol = fillCol.brighter(0.18f);
 
-        auto baseBorder = juce::Colour(0xff1d9c5e);
-        auto brightBorder = juce::Colour(0xff52ffaa);
-        auto borderCol = baseBorder.interpolatedWith(brightBorder, isHoveringDragZone ? 1.0f : pulse);
+        auto borderCol = juce::Colour(0xff1ea362).interpolatedWith(juce::Colour(0xff42f59b), wave);
+        if (isHoveringDragZone)
+            borderCol = juce::Colour(0xff6effb4);
 
         g.setColour(fillCol);
         g.fillRoundedRectangle(dzFloat, 10.0f);
         g.setColour(borderCol);
-        g.drawRoundedRectangle(dzFloat, 10.0f, isHoveringDragZone ? 2.4f : (1.5f + 0.9f * pulse));
+        g.drawRoundedRectangle(dzFloat, 10.0f, isHoveringDragZone ? 2.2f : (1.4f + wave * 0.8f));
 
-        g.setColour(brightBorder);
+        g.setColour(juce::Colour(0xff26d07c));
         g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
         g.drawText("PRZECIAGNIJ DO DAW:", dragZoneBounds.getX() + 14, dragZoneBounds.getY() + 10, dragZoneBounds.getWidth() - 28, 16, juce::Justification::left);
 
@@ -183,6 +183,28 @@ void YouTubeZapierdalaczAudioProcessorEditor::resized()
     actionButton.setBounds(getWidth() - 110, 68, 88, 36);
 }
 
+void YouTubeZapierdalaczAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
+{
+    bool canDrag = cachedState.isReady && cachedState.readyFile.existsAsFile();
+    bool over = canDrag && dragZoneBounds.contains(e.getPosition());
+    if (over != isHoveringDragZone)
+    {
+        isHoveringDragZone = over;
+        setMouseCursor(over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
+void YouTubeZapierdalaczAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
+{
+    if (isHoveringDragZone)
+    {
+        isHoveringDragZone = false;
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
 void YouTubeZapierdalaczAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
 {
     if (dragStartedInGesture)
@@ -190,7 +212,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::mouseDrag(const juce::MouseEvent& 
 
     if (cachedState.isReady && cachedState.readyFile.existsAsFile())
     {
-        if (dragZoneBounds.contains(e.getMouseDownPosition()) && e.getDistanceFromDragStart() > 5)
+        if (dragZoneBounds.contains(e.getMouseDownPosition()) && e.getDistanceFromDragStart() > 4)
         {
             dragStartedInGesture = true;
             juce::StringArray files;
@@ -203,28 +225,4 @@ void YouTubeZapierdalaczAudioProcessorEditor::mouseDrag(const juce::MouseEvent& 
 void YouTubeZapierdalaczAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
 {
     dragStartedInGesture = false;
-}
-
-void YouTubeZapierdalaczAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
-{
-    bool canDrag = cachedState.isReady && cachedState.readyFile.existsAsFile()
-                   && dragZoneBounds.contains(e.getPosition());
-
-    if (canDrag != isHoveringDragZone)
-    {
-        isHoveringDragZone = canDrag;
-        setMouseCursor(canDrag ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
-        repaint();
-    }
-}
-
-void YouTubeZapierdalaczAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
-{
-    dragStartedInGesture = false;
-    if (isHoveringDragZone)
-    {
-        isHoveringDragZone = false;
-        setMouseCursor(juce::MouseCursor::NormalCursor);
-        repaint();
-    }
 }
