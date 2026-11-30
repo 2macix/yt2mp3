@@ -22,19 +22,33 @@ namespace
 
     juce::String sanitizeFilename(const juce::String& name)
     {
-        juce::String out = name;
-        const char* invalid = "\\/:*?\"<>|";
-        for (const char* p = invalid; *p != 0; ++p)
-            out = out.replaceCharacter(*p, '_');
+        juce::String cleaned;
+        for (int i = 0; i < name.length(); ++i)
+        {
+            juce::juce_wchar c = name[i];
+            if (c < 32)
+                continue;
+            if (c == L'"' || c == L'\'' || c == L'\u201c' || c == L'\u201d' || c == L'\u201e' || c == L'\u00ab' || c == L'\u00bb')
+                continue;
+            if (c == L'\\' || c == L'/' || c == L':' || c == L'*' || c == L'?' || c == L'<' || c == L'>' || c == L'|')
+            {
+                cleaned += '_';
+                continue;
+            }
+            cleaned += c;
+        }
 
-        out = out.trim();
-        while (out.endsWithChar('.'))
-            out = out.dropLastCharacters(1).trim();
+        while (cleaned.contains("  "))
+            cleaned = cleaned.replace("  ", " ");
 
-        if (out.isEmpty())
-            out = "YouTube_Audio";
+        cleaned = cleaned.trim();
+        while (cleaned.endsWithChar('.'))
+            cleaned = cleaned.dropLastCharacters(1).trim();
 
-        return out;
+        if (cleaned.isEmpty())
+            cleaned = "YouTube_Zapierdalacz_Audio";
+
+        return cleaned;
     }
 
     juce::String normalizeNote(const juce::String& noteRaw)
@@ -184,7 +198,18 @@ namespace
                 if (ch == 'n') result += '\n';
                 else if (ch == 'r') result += '\r';
                 else if (ch == 't') result += '\t';
-                else result += ch;
+                else if (ch == 'u' && i + 4 < json.length())
+                {
+                    auto hex = json.substring(i + 1, i + 5);
+                    auto code = (juce::juce_wchar) hex.getHexValue32();
+                    if (code > 0)
+                        result += code;
+                    i += 4;
+                }
+                else
+                {
+                    result += ch;
+                }
                 escaped = false;
             }
             else if (ch == '\\')
@@ -249,6 +274,10 @@ namespace
         if (reaperBinFile.existsAsFile())
             return reaperBinFile;
 
+        auto oldBinFile = appData.getChildFile("YouTubeToTrack").getChildFile("bin").getChildFile(exeName);
+        if (oldBinFile.existsAsFile())
+            return oldBinFile;
+
         auto whereOut = captureShellOutput("where " + exeName + " 2>nul");
         if (whereOut.isNotEmpty())
         {
@@ -309,12 +338,12 @@ namespace
     }
 }
 
-YouTubeToTrackAudioProcessor::WorkerThread::WorkerThread(YouTubeToTrackAudioProcessor& p)
-    : juce::Thread("YouTubeToTrackWorker"), processor(p)
+YouTubeZapierdalaczAudioProcessor::WorkerThread::WorkerThread(YouTubeZapierdalaczAudioProcessor& p)
+    : juce::Thread("YouTubeZapierdalaczWorker"), processor(p)
 {
 }
 
-void YouTubeToTrackAudioProcessor::WorkerThread::run()
+void YouTubeZapierdalaczAudioProcessor::WorkerThread::run()
 {
     processor.ensureToolsInstalled();
 
@@ -337,7 +366,7 @@ void YouTubeToTrackAudioProcessor::WorkerThread::run()
     }
 }
 
-YouTubeToTrackAudioProcessor::YouTubeToTrackAudioProcessor()
+YouTubeZapierdalaczAudioProcessor::YouTubeZapierdalaczAudioProcessor()
     : AudioProcessor(BusesProperties()
                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -348,28 +377,46 @@ YouTubeToTrackAudioProcessor::YouTubeToTrackAudioProcessor()
     worker.startThread();
 }
 
-YouTubeToTrackAudioProcessor::~YouTubeToTrackAudioProcessor()
+YouTubeZapierdalaczAudioProcessor::~YouTubeZapierdalaczAudioProcessor()
 {
     worker.stopThread(5000);
 }
 
-juce::File YouTubeToTrackAudioProcessor::getBinDirectory() const
+juce::File YouTubeZapierdalaczAudioProcessor::getBinDirectory() const
 {
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("YouTubeToTrack")
+        .getChildFile("YouTubeZapierdalacz")
         .getChildFile("bin");
 }
 
-juce::File YouTubeToTrackAudioProcessor::getOutputDirectory() const
+juce::File YouTubeZapierdalaczAudioProcessor::getOutputDirectory() const
 {
+   #if JUCE_WINDOWS
+    auto regOut = captureShellOutput("reg query \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders\" /v \"{374DE290-123F-4565-9164-39C4925E467B}\" 2>nul");
+    if (regOut.isNotEmpty())
+    {
+        int idx = regOut.indexOf("REG_SZ");
+        if (idx >= 0)
+        {
+            auto pathStr = regOut.substring(idx + 6).trim();
+            if (pathStr.isNotEmpty())
+            {
+                juce::File downloadsDir(pathStr);
+                if (downloadsDir.isDirectory())
+                    return downloadsDir.getChildFile("YouTube Zapierdalacz");
+            }
+        }
+    }
+   #endif
+
     return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
         .getChildFile("Downloads")
-        .getChildFile("YouTube to Track");
+        .getChildFile("YouTube Zapierdalacz");
 }
 
-void YouTubeToTrackAudioProcessor::updateState(const juce::String& status, bool busy, bool ready,
-                                               const juce::String& bpm, const juce::String& key,
-                                               const juce::String& detune, const juce::File& file)
+void YouTubeZapierdalaczAudioProcessor::updateState(const juce::String& status, bool busy, bool ready,
+                                                    const juce::String& bpm, const juce::String& key,
+                                                    const juce::String& detune, const juce::File& file)
 {
     const juce::ScopedLock sl(stateLock);
     currentState.statusText = status;
@@ -381,13 +428,13 @@ void YouTubeToTrackAudioProcessor::updateState(const juce::String& status, bool 
     if (file.existsAsFile()) currentState.readyFile = file;
 }
 
-YouTubeToTrackAudioProcessor::StateSnapshot YouTubeToTrackAudioProcessor::getStateSnapshot() const
+YouTubeZapierdalaczAudioProcessor::StateSnapshot YouTubeZapierdalaczAudioProcessor::getStateSnapshot() const
 {
     const juce::ScopedLock sl(stateLock);
     return currentState;
 }
 
-void YouTubeToTrackAudioProcessor::startDownload(const juce::String& rawUrl)
+void YouTubeZapierdalaczAudioProcessor::startDownload(const juce::String& rawUrl)
 {
     auto cleaned = cleanUrl(rawUrl);
     if (cleaned.isEmpty())
@@ -398,7 +445,7 @@ void YouTubeToTrackAudioProcessor::startDownload(const juce::String& rawUrl)
 
     {
         const juce::ScopedLock sl(stateLock);
-        currentState.statusText = "Przygotowywanie pobierania...";
+        currentState.statusText = "Pobieranie...";
         currentState.isBusy = true;
         currentState.isReady = false;
         currentState.bpmText = "-";
@@ -411,7 +458,7 @@ void YouTubeToTrackAudioProcessor::startDownload(const juce::String& rawUrl)
     worker.notify();
 }
 
-void YouTubeToTrackAudioProcessor::ensureToolsInstalled()
+void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
 {
     auto binDir = getBinDirectory();
     binDir.createDirectory();
@@ -483,7 +530,7 @@ void YouTubeToTrackAudioProcessor::ensureToolsInstalled()
     updateState("Gotowy - wklej link z YouTube", false, false);
 }
 
-void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
+void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& url)
 {
     auto binDir = getBinDirectory();
     auto outDir = getOutputDirectory();
@@ -507,11 +554,11 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
         return;
     }
 
-    auto jobId = "yt2trk_" + juce::String(juce::Time::currentTimeMillis());
+    auto jobId = "ytzp_" + juce::String(juce::Time::currentTimeMillis());
     auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(jobId);
     tempDir.createDirectory();
 
-    updateState("Pobieranie i konwersja do 24-bit WAV...", true, false);
+    updateState("Pobieranie...", true, false);
 
     auto outTemplate = tempDir.getChildFile("raw_audio.%(ext)s").getFullPathName();
 
@@ -546,13 +593,16 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
     args.add(url);
 
     juce::ChildProcess proc;
-    bool started = proc.start(args, 0);
-    juce::String rawOutput;
-    if (started)
+    if (!proc.start(args, 0))
     {
-        rawOutput = proc.readAllProcessOutput();
-        proc.waitForProcessToFinish(180000);
+        tempDir.deleteRecursively();
+        updateState("Blad uruchomienia yt-dlp", false, false);
+        return;
     }
+
+    auto procOutput = proc.readAllProcessOutput();
+    proc.waitForProcessToFinish(180000);
+    int exitCode = proc.getExitCode();
 
     auto downloadedWav = tempDir.getChildFile("raw_audio.wav");
     if (!downloadedWav.existsAsFile())
@@ -562,46 +612,44 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
             downloadedWav = wavFiles[0];
     }
 
-    if (!started || !downloadedWav.existsAsFile())
+    if (!downloadedWav.existsAsFile())
     {
-        juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("YouTubeToTrack")
-            .getChildFile("last_error.log")
-            .replaceWithText(rawOutput);
+        auto logFile = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("YouTubeZapierdalacz")
+            .getChildFile("last_error.log");
+        logFile.replaceWithText("ExitCode: " + juce::String(exitCode) + "\n" + procOutput);
 
-        juce::String errLine = "Nieznany blad yt-dlp";
-        auto lines = juce::StringArray::fromLines(rawOutput);
+        juce::String errLine = "Blad pobierania - sprawdz link";
+        auto lines = juce::StringArray::fromLines(procOutput);
         for (int i = lines.size() - 1; i >= 0; --i)
         {
             auto l = lines[i].trim();
             if (l.startsWithIgnoreCase("ERROR:"))
             {
-                errLine = l.substring(6).trim();
+                errLine = l.substring(0, 56);
                 break;
             }
         }
-        if (errLine.length() > 48)
-            errLine = errLine.substring(0, 45) + "...";
 
         tempDir.deleteRecursively();
-        updateState("Blad: " + errLine, false, false);
+        updateState(errLine, false, false);
         return;
     }
 
-    juce::String titleText = "YouTube_Audio";
+    juce::String titleText = "YouTube_Zapierdalacz_Audio";
     juce::String descText;
 
-    auto infoJsonFile = tempDir.getChildFile("raw_audio.info.json");
-    if (!infoJsonFile.existsAsFile())
+    auto infoJson = tempDir.getChildFile("raw_audio.info.json");
+    if (!infoJson.existsAsFile())
     {
         auto jsonFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.info.json");
         if (jsonFiles.size() > 0)
-            infoJsonFile = jsonFiles[0];
+            infoJson = jsonFiles[0];
     }
 
-    if (infoJsonFile.existsAsFile())
+    if (infoJson.existsAsFile())
     {
-        auto rawJson = infoJsonFile.loadFileAsString();
+        auto rawJson = infoJson.loadFileAsString();
         auto parsedTitle = extractJsonStringField(rawJson, "title");
         if (parsedTitle.isNotEmpty())
             titleText = parsedTitle;
@@ -632,18 +680,11 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
     if (finalFile.existsAsFile())
         finalFile.deleteFile();
 
-    bool moved = downloadedWav.moveFileTo(finalFile);
-    if (!moved)
+    bool saved = downloadedWav.copyFileTo(finalFile);
+    if (!saved || !finalFile.existsAsFile())
     {
-        downloadedWav.copyFileTo(finalFile);
-        downloadedWav.deleteFile();
-    }
-
-    if (!finalFile.existsAsFile())
-    {
-        auto fallbackFile = outDir.getChildFile("YouTube_Track_" + juce::String(juce::Time::currentTimeMillis()) + ".wav");
-        downloadedWav.copyFileTo(fallbackFile);
-        finalFile = fallbackFile;
+        finalFile = outDir.getChildFile("YouTube_Zapierdalacz_" + juce::String(juce::Time::currentTimeMillis()) + ".wav");
+        saved = downloadedWav.copyFileTo(finalFile);
     }
 
     tempDir.deleteRecursively();
@@ -657,41 +698,44 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
     else if (detune.isNotEmpty())
         keyDisplay = "x (" + detune + ")";
 
-    updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, bpmDisplay, keyDisplay, detune, finalFile);
+    if (saved && finalFile.existsAsFile())
+        updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, bpmDisplay, keyDisplay, detune, finalFile);
+    else
+        updateState("Blad zapisu pliku w Pobranych", false, false);
 }
 
-const juce::String YouTubeToTrackAudioProcessor::getName() const { return "YouTube Zapierdalacz"; }
-bool YouTubeToTrackAudioProcessor::acceptsMidi() const { return false; }
-bool YouTubeToTrackAudioProcessor::producesMidi() const { return false; }
-bool YouTubeToTrackAudioProcessor::isMidiEffect() const { return false; }
-double YouTubeToTrackAudioProcessor::getTailLengthSeconds() const { return 0.0; }
-int YouTubeToTrackAudioProcessor::getNumPrograms() { return 1; }
-int YouTubeToTrackAudioProcessor::getCurrentProgram() { return 0; }
-void YouTubeToTrackAudioProcessor::setCurrentProgram(int) {}
-const juce::String YouTubeToTrackAudioProcessor::getProgramName(int) { return {}; }
-void YouTubeToTrackAudioProcessor::changeProgramName(int, const juce::String&) {}
+const juce::String YouTubeZapierdalaczAudioProcessor::getName() const { return "YouTube Zapierdalacz"; }
+bool YouTubeZapierdalaczAudioProcessor::acceptsMidi() const { return false; }
+bool YouTubeZapierdalaczAudioProcessor::producesMidi() const { return false; }
+bool YouTubeZapierdalaczAudioProcessor::isMidiEffect() const { return false; }
+double YouTubeZapierdalaczAudioProcessor::getTailLengthSeconds() const { return 0.0; }
+int YouTubeZapierdalaczAudioProcessor::getNumPrograms() { return 1; }
+int YouTubeZapierdalaczAudioProcessor::getCurrentProgram() { return 0; }
+void YouTubeZapierdalaczAudioProcessor::setCurrentProgram(int) {}
+const juce::String YouTubeZapierdalaczAudioProcessor::getProgramName(int) { return {}; }
+void YouTubeZapierdalaczAudioProcessor::changeProgramName(int, const juce::String&) {}
 
-void YouTubeToTrackAudioProcessor::prepareToPlay(double, int) {}
-void YouTubeToTrackAudioProcessor::releaseResources() {}
+void YouTubeZapierdalaczAudioProcessor::prepareToPlay(double, int) {}
+void YouTubeZapierdalaczAudioProcessor::releaseResources() {}
 
-void YouTubeToTrackAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void YouTubeZapierdalaczAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear(ch, 0, buffer.getNumSamples());
 }
 
-bool YouTubeToTrackAudioProcessor::hasEditor() const { return true; }
+bool YouTubeZapierdalaczAudioProcessor::hasEditor() const { return true; }
 
-juce::AudioProcessorEditor* YouTubeToTrackAudioProcessor::createEditor()
+juce::AudioProcessorEditor* YouTubeZapierdalaczAudioProcessor::createEditor()
 {
-    return new YouTubeToTrackAudioProcessorEditor(*this);
+    return new YouTubeZapierdalaczAudioProcessorEditor(*this);
 }
 
-void YouTubeToTrackAudioProcessor::getStateInformation(juce::MemoryBlock&) {}
-void YouTubeToTrackAudioProcessor::setStateInformation(const void*, int) {}
+void YouTubeZapierdalaczAudioProcessor::getStateInformation(juce::MemoryBlock&) {}
+void YouTubeZapierdalaczAudioProcessor::setStateInformation(const void*, int) {}
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
-    return new YouTubeToTrackAudioProcessor();
+    return new YouTubeZapierdalaczAudioProcessor();
 }
