@@ -607,34 +607,35 @@ return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
 }
 juce::File YouTubeZapierdalaczAudioProcessor::getOutputDirectory() const
 {
-#if JUCE_WINDOWS
-HKEY hKey = nullptr;
-if (RegOpenKeyExW(HKEY_CURRENT_USER,
-L"Software/Microsoft/Windows/CurrentVersion/Explorer/User Shell Folders",
-0, KEY_READ, &hKey) == ERROR_SUCCESS)
-{
-wchar_t rawPath {};
-DWORD dataSize = sizeof(rawPath);
-DWORD type = 0;
-if (RegQueryValueExW(hKey, L"{374DE290-123F-4565-9164-39C4925E467B}", nullptr, &type,
-(LPBYTE) rawPath, &dataSize) == ERROR_SUCCESS)
-{
-wchar_t expandedPath {};
-ExpandEnvironmentStringsW(rawPath, expandedPath, 2048);
-RegCloseKey(hKey);
-juce::File dlDir(juce::String(expandedPath).trim());
-if (dlDir.getFullPathName().isNotEmpty())
-{
-dlDir.createDirectory();
-return dlDir;
-}
-}
-RegCloseKey(hKey);
-}
-#endif
-auto fallback = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads");
-fallback.createDirectory();
-return fallback;
+   #if JUCE_WINDOWS
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+                        0, KEY_READ, &hKey) == ERROR_SUCCESS)
+    {
+        std::vector<wchar_t> rawPath(2048, 0);
+        DWORD dataSize = (DWORD) (rawPath.size() * sizeof(wchar_t));
+        DWORD type = 0;
+        if (RegQueryValueExW(hKey, L"{374DE290-123F-4565-9164-39C4925E467B}", nullptr, &type,
+                             (LPBYTE) rawPath.data(), &dataSize) == ERROR_SUCCESS)
+        {
+            std::vector<wchar_t> expandedPath(2048, 0);
+            ExpandEnvironmentStringsW(rawPath.data(), expandedPath.data(), (DWORD) expandedPath.size());
+            RegCloseKey(hKey);
+            juce::File dlDir(juce::String(expandedPath.data()).trim());
+            if (dlDir.getFullPathName().isNotEmpty())
+            {
+                dlDir.createDirectory();
+                return dlDir;
+            }
+        }
+        RegCloseKey(hKey);
+    }
+   #endif
+
+    auto fallback = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads");
+    fallback.createDirectory();
+    return fallback;
 }
 void YouTubeZapierdalaczAudioProcessor::updateState(const juce::String& status, bool busy, bool ready,
 const juce::String& bpm, const juce::String& key,
