@@ -295,7 +295,7 @@ return false;
 juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
 }
-    void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+     void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -320,15 +320,19 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
                << "    onset_env = 0.55 * onset_low + 0.45 * onset_snare\n"
                << "    tg = librosa.feature.tempogram(onset_envelope=onset_env, sr=sr, win_length=384)\n"
                << "    tg_mean = np.mean(tg, axis=1)\n"
-               << "    freqs = librosa.tempo_frequencies(tg.shape[0], sr=sr)\n"
+               << "    freqs = librosa.tempo_frequencies(tg.shape, sr=sr)\n"
+               << "    valid_mask = np.isfinite(freqs) & (freqs > 0)\n"
+               << "    f_asc = freqs[valid_mask][::-1]\n"
+               << "    t_asc = tg_mean[valid_mask][::-1]\n"
                << "    best_score, best_bpm = -1.0, 120.0\n"
-               << "    for cand in np.linspace(65.0, 110.0, 451):\n"
-               << "        idx1 = int(np.argmin(np.abs(freqs - cand)))\n"
-               << "        idx2 = int(np.argmin(np.abs(freqs - (cand * 2.0))))\n"
-               << "        idx05 = int(np.argmin(np.abs(freqs - (cand * 0.5))))\n"
-               << "        score = float(tg_mean.item(idx1)) + 0.85 * float(tg_mean.item(idx2)) + 0.5 * float(tg_mean.item(idx05))\n"
+               << "    for cand in np.linspace(65.0, 110.0, 901):\n"
+               << "        c = float(cand)\n"
+               << "        s1 = float(np.interp(c, f_asc, t_asc))\n"
+               << "        s2 = float(np.interp(c * 2.0, f_asc, t_asc))\n"
+               << "        s05 = float(np.interp(c * 0.5, f_asc, t_asc))\n"
+               << "        score = s1 + 0.85 * s2 + 0.5 * s05\n"
                << "        if score > best_score:\n"
-               << "            best_score, best_bpm = score, float(cand)\n"
+               << "            best_score, best_bpm = score, c\n"
                << "    bpm_val = best_bpm\n"
                << "    while bpm_val > 0 and bpm_val < 100.0:\n"
                << "        bpm_val *= 2.0\n"
