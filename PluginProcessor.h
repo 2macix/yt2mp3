@@ -1,6 +1,7 @@
 #pragma once
 
-#include <juce_audio_processors/juce_audio_processors.h>
+#include <JuceHeader.h>
+#include <atomic>
 
 class YouTubeZapierdalaczAudioProcessor : public juce::AudioProcessor
 {
@@ -8,10 +9,11 @@ public:
     struct StateSnapshot
     {
         juce::String statusText { "Gotowy - wklej link lub upusc plik audio" };
-        bool isBusy { false };
-        bool isReady { false };
         juce::String bpmText { "-" };
         juce::String keyText { "-" };
+        bool isBusy { false };
+        bool isReady { false };
+        float progress { 0.0f };
         juce::File readyFile;
     };
 
@@ -38,11 +40,14 @@ public:
     void changeProgramName(int index, const juce::String& newName) override;
 
     void getStateInformation(juce::MemoryBlock& destData) override;
-    void setStateInformation(const void* data, int sizeInBytes) override;
+    setStateInformation(const void* data, int sizeInBytes) override;
 
     void startDownload(const juce::String& rawUrl);
     void analyzeLocalFile(const juce::File& file);
     StateSnapshot getStateSnapshot() const;
+
+    juce::File getBinDirectory() const;
+    juce::File getOutputDirectory() const;
 
 private:
     class WorkerThread : public juce::Thread
@@ -50,7 +55,6 @@ private:
     public:
         explicit WorkerThread(YouTubeZapierdalaczAudioProcessor& p);
         void run() override;
-
     private:
         YouTubeZapierdalaczAudioProcessor& processor;
     };
@@ -58,22 +62,19 @@ private:
     void ensureToolsInstalled();
     void processDownloadJob(const juce::String& url);
     void processLocalAnalysisJob(const juce::File& file);
-
-    juce::File getBinDirectory() const;
-    juce::File getOutputDirectory() const;
-
     void updateState(const juce::String& status, bool busy, bool ready,
+                     float progressVal = 0.0f,
                      const juce::String& bpm = {}, const juce::String& key = {},
                      const juce::File& file = {});
 
-    WorkerThread worker;
     mutable juce::CriticalSection stateLock;
     StateSnapshot currentState;
-
     juce::String pendingUrl;
-    juce::File pendingLocalFile;
     bool hasPendingDownload { false };
+    juce::File pendingLocalFile;
     bool hasPendingLocalAnalysis { false };
+
+    WorkerThread worker;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(YouTubeZapierdalaczAudioProcessor)
 };
