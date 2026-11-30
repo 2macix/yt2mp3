@@ -43,14 +43,11 @@ target_compile_definitions(YouTubeZapierdalacz
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
-        JUCE_USE_MP3AUDIOFORMAT=1
 )
 
 target_link_libraries(YouTubeZapierdalacz
     PRIVATE
         juce::juce_audio_utils
-        juce::juce_audio_formats
-        juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
