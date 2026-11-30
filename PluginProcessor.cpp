@@ -295,7 +295,7 @@ return false;
 juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
 }
- void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+    void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -315,9 +315,18 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
                << "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
                << "        sr = 22050\n"
                << "    y_harm, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
-               << "    onset_env = librosa.onset.onset_strength(y=y_perc, sr=sr, aggregate=np.median)\n"
-               << "    tempo = librosa.feature.tempo(onset_envelope=onset_env, sr=sr, start_bpm=95.0, std_bpm=10.0, ac_size=8.0)\n"
-               << "    bpm_val = float(np.asarray(tempo).item(0))\n"
+               << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, fmin=35.0, fmax=280.0, n_mels=32)\n"
+               << "    onset_full = librosa.onset.onset_strength(y=y_perc, sr=sr)\n"
+               << "    onset_env = 0.7 * onset_low + 0.3 * onset_full\n"
+               << "    pulse = librosa.beat.plp(onset_envelope=onset_env, sr=sr, tempo_min=85.0, tempo_max=220.0, prior=None)\n"
+               << "    beats = librosa.util.peak_pick(pulse, pre_max=3, post_max=3, pre_avg=3, post_avg=5, delta=0.15, wait=5)\n"
+               << "    if len(beats) > 8:\n"
+               << "        beat_times = librosa.frames_to_time(beats, sr=sr)\n"
+               << "        diffs = np.diff(beat_times)\n"
+               << "        valid = diffs[(diffs >= 0.27) & (diffs <= 0.75)]\n"
+               << "        bpm_val = float(60.0 / np.median(valid)) if len(valid) > 4 else float(np.asarray(librosa.feature.tempo(onset_envelope=onset_env, sr=sr, prior=None)).item(0))\n"
+               << "    else:\n"
+               << "        bpm_val = float(np.asarray(librosa.feature.tempo(onset_envelope=onset_env, sr=sr, prior=None)).item(0))\n"
                << "    while bpm_val > 0 and bpm_val < 100.0:\n"
                << "        bpm_val *= 2.0\n"
                << "    while bpm_val > 220.0:\n"
@@ -349,6 +358,7 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
 
         scriptFile.replaceWithText(script);
     }
+
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
 const std::function<void(double)>& onTick = nullptr)
 {
