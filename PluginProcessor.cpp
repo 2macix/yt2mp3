@@ -296,7 +296,7 @@ namespace
         juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
 }
- void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+   void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -320,26 +320,19 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
                << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=40.0, fmax=250.0, n_mels=32)\n"
                << "    onset_snare = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=800.0, fmax=4500.0, n_mels=32)\n"
                << "    onset_env = 0.55 * onset_low + 0.45 * onset_snare\n"
-               << "    tg = librosa.feature.tempogram(onset_envelope=onset_env, sr=sr, hop_length=hop, win_length=768)\n"
-               << "    tg_mean = np.mean(tg, axis=1)\n"
-               << "    freqs = librosa.tempo_frequencies(768, sr=sr, hop_length=hop)\n"
-               << "    valid_mask = np.isfinite(freqs) & (freqs > 0)\n"
-               << "    f_asc = np.flip(np.compress(valid_mask, freqs))\n"
-               << "    t_asc = np.flip(np.compress(valid_mask, tg_mean))\n"
-               << "    best_score, best_bpm = -1.0, 95.0\n"
-               << "    for cand in np.linspace(62.0, 108.0, 4601):\n"
+               << "    ftg = np.abs(librosa.feature.fourier_tempogram(onset_envelope=onset_env, sr=sr, hop_length=hop, win_length=768))\n"
+               << "    ftg_mean = np.mean(ftg, axis=1)\n"
+               << "    freqs = librosa.fourier_tempo_frequencies(sr=sr, hop_length=hop, win_length=768)\n"
+               << "    best_score, best_bpm = -1.0, 120.0\n"
+               << "    for cand in np.linspace(100.0, 220.0, 12001):\n"
                << "        c = float(cand)\n"
-               << "        s1 = float(np.interp(c, f_asc, t_asc))\n"
-               << "        s2 = float(np.interp(c * 2.0, f_asc, t_asc))\n"
-               << "        s05 = float(np.interp(c * 0.5, f_asc, t_asc))\n"
-               << "        score = s1 + 0.90 * s2 + 0.50 * s05\n"
+               << "        s_beat = float(np.interp(c, freqs, ftg_mean))\n"
+               << "        s_half = float(np.interp(c * 0.5, freqs, ftg_mean))\n"
+               << "        s_double = float(np.interp(c * 2.0, freqs, ftg_mean))\n"
+               << "        score = 1.35 * s_beat + 0.75 * s_half + 0.65 * s_double\n"
                << "        if score > best_score:\n"
                << "            best_score, best_bpm = score, c\n"
                << "    bpm_val = best_bpm\n"
-               << "    while bpm_val > 0 and bpm_val < 100.0:\n"
-               << "        bpm_val *= 2.0\n"
-               << "    while bpm_val > 220.0:\n"
-               << "        bpm_val *= 0.5\n"
                << "    tuning = librosa.estimate_tuning(y=y_harm, sr=sr)\n"
                << "    chroma_h = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, bins_per_octave=36)\n"
                << "    chroma_b = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, fmin=32.703, n_octaves=2, bins_per_octave=36)\n"
