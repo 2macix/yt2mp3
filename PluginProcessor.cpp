@@ -315,18 +315,21 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
                << "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
                << "        sr = 22050\n"
                << "    y_harm, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
-               << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, fmin=35.0, fmax=280.0, n_mels=32)\n"
-               << "    onset_full = librosa.onset.onset_strength(y=y_perc, sr=sr)\n"
-               << "    onset_env = 0.7 * onset_low + 0.3 * onset_full\n"
-               << "    pulse = librosa.beat.plp(onset_envelope=onset_env, sr=sr, tempo_min=85.0, tempo_max=220.0, prior=None)\n"
-               << "    beats = librosa.util.peak_pick(pulse, pre_max=3, post_max=3, pre_avg=3, post_avg=5, delta=0.15, wait=5)\n"
-               << "    if len(beats) > 8:\n"
-               << "        beat_times = librosa.frames_to_time(beats, sr=sr)\n"
-               << "        diffs = np.diff(beat_times)\n"
-               << "        valid = diffs[(diffs >= 0.27) & (diffs <= 0.75)]\n"
-               << "        bpm_val = float(60.0 / np.median(valid)) if len(valid) > 4 else float(np.asarray(librosa.feature.tempo(onset_envelope=onset_env, sr=sr, prior=None)).item(0))\n"
-               << "    else:\n"
-               << "        bpm_val = float(np.asarray(librosa.feature.tempo(onset_envelope=onset_env, sr=sr, prior=None)).item(0))\n"
+               << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, fmin=40.0, fmax=250.0, n_mels=32)\n"
+               << "    onset_snare = librosa.onset.onset_strength(y=y_perc, sr=sr, fmin=800.0, fmax=4500.0, n_mels=32)\n"
+               << "    onset_env = 0.55 * onset_low + 0.45 * onset_snare\n"
+               << "    tg = librosa.feature.tempogram(onset_envelope=onset_env, sr=sr, win_length=384)\n"
+               << "    tg_mean = np.mean(tg, axis=1)\n"
+               << "    freqs = librosa.tempo_frequencies(tg.shape[0], sr=sr)\n"
+               << "    best_score, best_bpm = -1.0, 120.0\n"
+               << "    for cand in np.linspace(65.0, 110.0, 451):\n"
+               << "        idx1 = int(np.argmin(np.abs(freqs - cand)))\n"
+               << "        idx2 = int(np.argmin(np.abs(freqs - (cand * 2.0))))\n"
+               << "        idx05 = int(np.argmin(np.abs(freqs - (cand * 0.5))))\n"
+               << "        score = float(tg_mean.item(idx1)) + 0.85 * float(tg_mean.item(idx2)) + 0.5 * float(tg_mean.item(idx05))\n"
+               << "        if score > best_score:\n"
+               << "            best_score, best_bpm = score, float(cand)\n"
+               << "    bpm_val = best_bpm\n"
                << "    while bpm_val > 0 and bpm_val < 100.0:\n"
                << "        bpm_val *= 2.0\n"
                << "    while bpm_val > 220.0:\n"
@@ -358,7 +361,6 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
 
         scriptFile.replaceWithText(script);
     }
-
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
 const std::function<void(double)>& onTick = nullptr)
 {
