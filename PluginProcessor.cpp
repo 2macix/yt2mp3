@@ -146,7 +146,7 @@ namespace
 
         const double startSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
         float lastPct = -1.0f;
-        std::regex pctRegex("\\[download\\]\\s+(\\d+(?:\\.\\d+)?)%");
+        std::regex pctRegex("download\\]\\s+(\\d+(?:\\.\\d+)?)%");
         juce::HeapBlock<char> buf(512, true);
 
         while (proc.isRunning())
@@ -165,7 +165,7 @@ namespace
                     float val = std::stof(m.str(1)) / 100.0f;
                     lastPct = juce::jlimit(0.0f, 1.0f, val);
                 }
-                else if (chunk.contains("[ExtractAudio]"))
+                else if (chunk.contains("ExtractAudio"))
                 {
                     lastPct = 1.0f;
                 }
