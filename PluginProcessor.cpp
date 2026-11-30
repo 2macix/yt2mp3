@@ -296,7 +296,7 @@ namespace
         juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
 }
-   void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+    void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -324,7 +324,7 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
                << "    ftg_mean = np.mean(ftg, axis=1)\n"
                << "    freqs = librosa.fourier_tempo_frequencies(sr=sr, hop_length=hop, win_length=768)\n"
                << "    best_score, best_bpm = -1.0, 120.0\n"
-               << "    for cand in np.linspace(100.0, 220.0, 12001):\n"
+               << "    for cand in np.linspace(100.0, 220.0, 2401):\n"
                << "        c = float(cand)\n"
                << "        s_beat = float(np.interp(c, freqs, ftg_mean))\n"
                << "        s_half = float(np.interp(c * 0.5, freqs, ftg_mean))\n"
@@ -332,7 +332,19 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
                << "        score = 1.35 * s_beat + 0.75 * s_half + 0.65 * s_double\n"
                << "        if score > best_score:\n"
                << "            best_score, best_bpm = score, c\n"
-               << "    bpm_val = best_bpm\n"
+               << "    t_frames = np.arange(len(onset_env), dtype=np.float64) * (float(hop) / float(sr))\n"
+               << "    env_zero = onset_env - np.mean(onset_env)\n"
+               << "    fine_best_mag, fine_bpm = -1.0, best_bpm\n"
+               << "    for cand in np.linspace(best_bpm - 2.5, best_bpm + 2.5, 501):\n"
+               << "        c = float(cand)\n"
+               << "        w1 = 2.0 * np.pi * (c / 60.0)\n"
+               << "        w05 = 2.0 * np.pi * (c / 120.0)\n"
+               << "        m1 = float(np.abs(np.sum(env_zero * np.exp(-1j * w1 * t_frames))))\n"
+               << "        m05 = float(np.abs(np.sum(env_zero * np.exp(-1j * w05 * t_frames))))\n"
+               << "        mag = m1 + 0.85 * m05\n"
+               << "        if mag > fine_best_mag:\n"
+               << "            fine_best_mag, fine_bpm = mag, c\n"
+               << "    bpm_val = fine_bpm\n"
                << "    tuning = librosa.estimate_tuning(y=y_harm, sr=sr)\n"
                << "    chroma_h = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, bins_per_octave=36)\n"
                << "    chroma_b = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, fmin=32.703, n_octaves=2, bins_per_octave=36)\n"
