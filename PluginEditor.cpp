@@ -25,9 +25,15 @@ YouTubeZapierdalaczAudioProcessorEditor::YouTubeZapierdalaczAudioProcessorEditor
     urlInput.setColour(juce::TextEditor::textColourId, juce::Colours::white);
     urlInput.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff2a2e3f));
     urlInput.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff7c5cff));
-    urlInput.setFont(juce::Font(14.5f));
+    urlInput.setFont(juce::Font(juce::FontOptions(14.5f)));
     urlInput.setBorder(juce::BorderSize<int>(8, 12, 8, 12));
     urlInput.onReturnKey = [this] { triggerDownload(); };
+    urlInput.onTextChange = [this]
+    {
+        auto txt = urlInput.getText().trim();
+        if (!cachedState.isBusy && (txt.startsWithIgnoreCase("http://") || txt.startsWithIgnoreCase("https://")))
+            triggerDownload();
+    };
     addAndMakeVisible(urlInput);
 
     downloadButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff7c5cff));
@@ -99,11 +105,11 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
     g.fillRect(0, 0, getWidth(), 3);
 
     g.setColour(juce::Colours::white);
-    g.setFont(juce::Font(18.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
     g.drawText("YOUTUBE ZAPIERDALACZ", 20, 14, 340, 24, juce::Justification::centredLeft);
 
     g.setColour(juce::Colour(0xff8b92a8));
-    g.setFont(juce::Font(11.5f));
+    g.setFont(juce::Font(juce::FontOptions(11.5f)));
     g.drawText("24-bit / 48 kHz WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
 
     g.setColour(cachedState.isBusy ? juce::Colour(0xfff59e0b)
@@ -121,12 +127,12 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
                static_cast<float>(getWidth()) * 0.5f, 180.0f, 1.0f);
 
     g.setColour(juce::Colour(0xff8b92a8));
-    g.setFont(juce::Font(11.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     g.drawText("TEMPO", 36, 126, 180, 16, juce::Justification::centredLeft);
     g.drawText("TONACJA", getWidth() / 2 + 18, 126, 180, 16, juce::Justification::centredLeft);
 
     g.setColour(juce::Colours::white);
-    g.setFont(juce::Font(18.0f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
     g.drawText(cachedState.bpmText, 36, 148, 190, 28, juce::Justification::centredLeft);
     g.drawText(cachedState.keyText, getWidth() / 2 + 18, 148, 190, 28, juce::Justification::centredLeft);
 
@@ -141,7 +147,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawRoundedRectangle(dropRect, 10.0f, 2.0f);
 
         g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(14.0f, juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
         g.drawText("Upusc plik audio aby sprawdzic Tempo i Tonacje", dragAreaBounds, juce::Justification::centred);
     }
     else if (cachedState.isReady && cachedState.readyFile.existsAsFile())
@@ -156,13 +162,13 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawRoundedRectangle(dropRect, 10.0f, isHoveringDragZone ? 2.4f : (1.4f + 1.0f * pulse));
 
         g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(13.5f, juce::Font::bold));
+        g.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::bold)));
         g.drawText(cachedState.readyFile.getFileName(),
                    dragAreaBounds.reduced(14, 0).withTrimmedBottom(20),
                    juce::Justification::centred, true);
 
         g.setColour(juce::Colour(0xff6ee7b7));
-        g.setFont(juce::Font(11.5f));
+        g.setFont(juce::Font(juce::FontOptions(11.5f)));
         g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
                    dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
                    juce::Justification::centred);
@@ -175,12 +181,12 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawRoundedRectangle(dropRect, 10.0f, 1.0f);
 
         g.setColour(juce::Colour(0xff9ca3af));
-        g.setFont(juce::Font(13.0f));
+        g.setFont(juce::Font(juce::FontOptions(13.0f)));
         g.drawText(cachedState.statusText, dragAreaBounds.reduced(12, 0), juce::Justification::centred);
     }
 
     g.setColour(juce::Colour(0xff4b5563));
-    g.setFont(juce::Font(10.5f, juce::Font::bold));
+    g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
     g.drawText(juce::String::fromUTF8("FFsociety\xC2\xAE"), 20, getHeight() - 22, getWidth() - 40, 16, juce::Justification::centredRight);
 }
 
@@ -256,21 +262,19 @@ void YouTubeZapierdalaczAudioProcessorEditor::fileDragEnter(const juce::StringAr
 
 void YouTubeZapierdalaczAudioProcessorEditor::fileDragExit(const juce::StringArray&)
 {
-    isFileDraggedOver = false;
-    repaint();
+isFileDraggedOver = false;
+repaint();
 }
-
 void YouTubeZapierdalaczAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
 {
-    isFileDraggedOver = false;
-    repaint();
-
-    for (const auto& f : files)
-    {
-        if (isSupportedAudioFile(f))
-        {
-            audioProcessor.analyzeLocalFile(juce::File(f));
-            break;
-        }
-    }
+isFileDraggedOver = false;
+repaint();
+for (const auto& f : files)
+{
+if (isSupportedAudioFile(f))
+{
+audioProcessor.analyzeLocalFile(juce::File(f));
+break;
+}
+}
 }
