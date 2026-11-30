@@ -291,8 +291,9 @@ namespace
     {
         auto pyExe = getAnalyzerPythonExecutable(binDir);
         if (!pyExe.existsAsFile())
-return false;
-juce::String out;
+            return false;
+
+        juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
 }
 void writeAudioAnalyzerScript(const juce::File& scriptFile)
@@ -570,18 +571,19 @@ updateState("Instalacja narzedzi audio (jednorazowo)...", true, false);
 auto binPath = binDir.getFullPathName();
 juce::String installLog;
 juce::String dummyOut;
+const juce::String gh = juce::String("https://") + "github.com";
 #if JUCE_WINDOWS
 if (!ytdlp.existsAsFile())
 {
 auto target = binDir.getChildFile("yt-dlp.exe");
-auto url = juce::String("https://") + "github.com";
+auto url = gh + "yt-dlp/yt-dlp/releases/latest/download/" + "yt-dlp.exe";
 downloadFileCurlWindows(url, target, installLog);
 }
 if (!ffmpeg.existsAsFile())
 {
 auto target = binDir.getChildFile("ffmpeg.exe");
 auto extractDir = binDir.getChildFile("ff_tmp");
-auto url = juce::String("https://") + "github.com";
+auto url = gh + "BtbN/FFmpeg-Builds/releases/download/latest/" + "ffmpeg-master-latest-win64-gpl.zip";
 downloadAndExtractZipCurlWindows(url, extractDir, installLog);
 auto found = extractDir.findChildFiles(juce::File::findFiles, true, "ffmpeg.exe");
 if (found.size() > 0)
@@ -592,7 +594,7 @@ if (!deno.existsAsFile())
 {
 auto target = binDir.getChildFile("deno.exe");
 auto extractDir = binDir.getChildFile("deno_tmp");
-auto url = juce::String("https://") + "github.com";
+auto url = gh + "denoland/deno/releases/latest/download/" + "deno-x86_64-pc-windows-msvc.zip";
 downloadAndExtractZipCurlWindows(url, extractDir, installLog);
 auto found = extractDir.findChildFiles(juce::File::findFiles, true, "deno.exe");
 if (found.size() > 0)
@@ -603,7 +605,7 @@ if (!uv.existsAsFile())
 {
 auto target = binDir.getChildFile("uv.exe");
 auto extractDir = binDir.getChildFile("uv_tmp");
-auto url = juce::String("https://") + "github.com";
+auto url = gh + "astral-sh/uv/releases/latest/download/" + "uv-x86_64-pc-windows-msvc.zip";
 downloadAndExtractZipCurlWindows(url, extractDir, installLog);
 auto found = extractDir.findChildFiles(juce::File::findFiles, true, "uv.exe");
 if (found.size() > 0)
@@ -615,7 +617,7 @@ uv = findExecutableInSystemOrBin(binDir, "uv");
 if (!ytdlp.existsAsFile())
 {
 auto target = binDir.getChildFile("yt-dlp");
-auto url = juce::String("https://") + "github.com";
+auto url = gh + "yt-dlp/yt-dlp/releases/latest/download/" + "yt-dlp_macos";
 runProcessDirect({ "curl", "-fL", url, "-o", target.getFullPathName() }, dummyOut);
 runProcessDirect({ "chmod", "+x", target.getFullPathName() }, dummyOut);
 }
@@ -634,7 +636,7 @@ auto target = binDir.getChildFile("deno");
 auto zipFile = binDir.getChildFile("deno.zip");
 auto arch = captureShellOutput("uname -m");
 auto asset = arch.contains("arm64") ? "deno-aarch64-apple-darwin.zip" : "deno-x86_64-apple-darwin.zip";
-auto url = juce::String("https://") + "github.com" + asset;
+auto url = gh + "denoland/deno/releases/latest/download/" + asset;
 runProcessDirect({ "curl", "-fL", url, "-o", zipFile.getFullPathName() }, dummyOut);
 runProcessDirect({ "unzip", "-o", zipFile.getFullPathName(), "-d", binPath }, dummyOut);
 runProcessDirect({ "chmod", "+x", target.getFullPathName() }, dummyOut);
@@ -645,7 +647,7 @@ if (!uv.existsAsFile())
 auto zipFile = binDir.getChildFile("uv.tar.gz");
 auto arch = captureShellOutput("uname -m");
 auto asset = arch.contains("arm64") ? "uv-aarch64-apple-darwin.tar.gz" : "uv-x86_64-apple-darwin.tar.gz";
-auto url = juce::String("https://") + "github.com" + asset;
+auto url = gh + "astral-sh/uv/releases/latest/download/" + asset;
 runProcessDirect({ "curl", "-fL", url, "-o", zipFile.getFullPathName() }, dummyOut);
 runProcessDirect({ "tar", "-xzf", zipFile.getFullPathName(), "--strip-components=1", "-C", binPath }, dummyOut);
 zipFile.deleteFile();
