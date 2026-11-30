@@ -1,7 +1,5 @@
 #pragma once
-
 #include <juce_audio_processors/juce_audio_processors.h>
-#include <juce_gui_basics/juce_gui_basics.h>
 
 class YouTubeZapierdalaczAudioProcessor : public juce::AudioProcessor
 {
@@ -13,7 +11,6 @@ public:
         bool isReady { false };
         juce::String bpmText { "-" };
         juce::String keyText { "-" };
-        juce::String detuneText;
         juce::File readyFile;
     };
 
@@ -49,27 +46,24 @@ private:
     class WorkerThread : public juce::Thread
     {
     public:
-        explicit WorkerThread(YouTubeZapierdalaczAudioProcessor& p);
+        explicit WorkerThread(YouTubeZapierdalaczAudioProcessor& owner);
         void run() override;
-
     private:
         YouTubeZapierdalaczAudioProcessor& processor;
     };
 
     juce::File getBinDirectory() const;
     juce::File getOutputDirectory() const;
-
     void ensureToolsInstalled();
     void processDownloadJob(const juce::String& url);
     void updateState(const juce::String& status, bool busy, bool ready,
                      const juce::String& bpm = {}, const juce::String& key = {},
-                     const juce::String& detune = {}, const juce::File& file = {});
+                     const juce::File& file = {});
 
-    mutable juce::CriticalSection stateLock;
+    juce::CriticalSection stateLock;
     StateSnapshot currentState;
     juce::String pendingUrl;
     bool hasPendingJob { false };
-
     WorkerThread worker;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(YouTubeZapierdalaczAudioProcessor)
