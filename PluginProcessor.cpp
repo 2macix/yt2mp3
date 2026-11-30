@@ -571,7 +571,7 @@ updateState("Instalacja narzedzi audio (jednorazowo)...", true, false);
 auto binPath = binDir.getFullPathName();
 juce::String installLog;
 juce::String dummyOut;
-const juce::String gh = juce::String("https://") + "github.com";
+const juce::String gh = juce::String("https://") + "github.com" + juce::String::charToString('/');
 #if JUCE_WINDOWS
 if (!ytdlp.existsAsFile())
 {
