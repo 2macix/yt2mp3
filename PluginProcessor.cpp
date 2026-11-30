@@ -270,13 +270,7 @@ namespace
             return false;
 
         juce::String out;
-        if (runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) != 0)
-            return false;
-
-        if (!binDir.getChildFile("essentia_checked.flag").existsAsFile())
-            return false;
-
-        return true;
+        return runProcessDirect({ pyExe.getFullPathName(), "-c", "import madmom, librosa, soundfile" }, out) == 0;
     }
 
     void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
@@ -287,21 +281,24 @@ namespace
                << "os.environ['MPLCONFIGDIR'] = tempfile.gettempdir()\n"
                << "res_path = r'" << resultFile.getFullPathName() << "'\n"
                << "try:\n"
-               << "    import numpy as np, soundfile as sf, librosa\n"
-               << "    path = open(r'" << scriptFile.getSiblingFile("target_audio.txt").getFullPathName() << "', 'r', encoding='utf-8').read().strip()\n"
-<< "    best_key = ''\n"
-<< "    try:\n"
-<< "        import essentia.standard as es\n"
-<< "        audio_44k = es.MonoLoader(filename=path, sampleRate=44100)()\n"
-<< "        k_edma, s_edma, st_edma = es.KeyExtractor(profileType='edma')(audio_44k)\n"
-<< "        k_bgate, s_bgate, st_bgate = es.KeyExtractor(profileType='bgate')(audio_44k)\n"
-<< "        if st_bgate > st_edma + 0.06:\n"
-<< "            rk, rs = k_bgate, s_bgate\n"
-<< "        else:\n"
-<< "            rk, rs = k_edma, s_edma\n"
-<< "        best_key = rk + ('m' if rs == 'minor' else '')\n"
-<< "    except Exception:\n"
-<< "        best_key = ''\n"
+               << "    import numpy as np, collections, collections.abc\n"
+               << "    for _attr in ('MutableSequence', 'Iterable', 'Mapping', 'MutableMapping', 'Sequence'):\n"
+               << "        if not hasattr(collections, _attr):\n"
+               << "            setattr(collections, _attr, getattr(collections.abc, _attr))\n"
+<< "    if not hasattr(np, 'float'): np.float = float\n"
+<< "    if not hasattr(np, 'int'): np.int = int\n"
+<< "    if not hasattr(np, 'bool'): np.bool = bool\n"
+<< "    if not hasattr(np, 'complex'): np.complex = complex\n"
+<< "    import soundfile as sf, librosa\n"
+<< "    from madmom.features.key import CNNKeyRecognitionProcessor, key_prediction_to_label\n"
+<< "    path = open(r'" << scriptFile.getSiblingFile("target_audio.txt").getFullPathName() << "', 'r', encoding='utf-8').read().strip()\n"
+<< "    key_proc = CNNKeyRecognitionProcessor()\n"
+<< "    probs = key_proc(path)\n"
+<< "    raw_label = key_prediction_to_label(probs)\n"
+<< "    parts = raw_label.strip().split()\n"
+<< "    note_part = parts.pop(0) if len(parts) > 0 else ''\n"
+<< "    mode_part = parts.pop(0).lower() if len(parts) > 0 else 'major'\n"
+<< "    best_key = note_part + ('m' if 'min' in mode_part else '')\n"
 << "    info = sf.info(path)\n"
 << "    sr = info.samplerate\n"
 << "    max_frames = int(sr * 90)\n"
@@ -311,7 +308,7 @@ namespace
 << "    if sr != 22050:\n"
 << "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
 << "        sr = 22050\n"
-<< "    y_harm, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
+<< "    _, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
 << "    hop = 256\n"
 << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=40.0, fmax=250.0, n_mels=32)\n"
 << "    onset_snare = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=800.0, fmax=4500.0, n_mels=32)\n"
@@ -344,22 +341,6 @@ namespace
 << "    bpm_val = fine_bpm\n"
 << "    if bpm_val > 208.0:\n"
 << "        bpm_val *= 0.5\n"
-<< "    if not best_key:\n"
-<< "        tuning = librosa.estimate_tuning(y=y_harm, sr=sr, bins_per_octave=36)\n"
-<< "        cqt = librosa.feature.chroma_cqt(y=y_harm, sr=sr, hop_length=512, tuning=tuning, fmin=65.41, n_octaves=5, bins_per_octave=36, norm=2)\n"
-<< "        cv = np.median(cqt, axis=1)\n"
-<< "        cv = cv / (np.max(cv) + 1e-8)\n"
-<< "        edma_maj = np.array((6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88))\n"
-<< "        edma_min = np.array((6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17))\n"
-<< "        notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
-<< "        ks = -1e9\n"
-<< "        for i, note in enumerate(notes):\n"
-<< "            sm = float(np.corrcoef(cv, np.roll(edma_maj, i)).item(1))\n"
-<< "            if sm > ks:\n"
-<< "                ks, best_key = sm, note\n"
-<< "            sn = float(np.corrcoef(cv, np.roll(edma_min, i)).item(1))\n"
-<< "            if sn > ks:\n"
-<< "                ks, best_key = sn, note + 'm'\n"
 << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
 << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
 << "except Exception:\n"
@@ -694,19 +675,20 @@ uv = findExecutableInSystemOrBin(binDir, "uv");
 #endif
 if (uv.existsAsFile() && !isAnalyzerEnvReady(binDir))
 {
-updateState("Instalacja silnika analizy (Essentia + librosa)...", true, false);
+updateState("Instalacja sieci neuronowej tonacji (madmom)...", true, false);
 auto envDir = binDir.getChildFile("essentia_env");
-juce::String venvOut, pipOut, essOut;
+juce::String venvOut, pipOut, madOut;
 if (!essPy.existsAsFile())
 {
 runProcessDirect({ uv.getFullPathName(), "venv", envDir.getFullPathName(), "--python", "3.11" }, venvOut);
 installLog << "Venv out: " << venvOut << "\n\n";
 }
-runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(), "librosa", "soundfile", "scipy" }, pipOut);
+runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(),
+"numpy<2", "scipy", "cython", "soundfile", "librosa", "mido", "pytest" }, pipOut);
 installLog << "Pip out: " << pipOut << "\n\n";
-runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(), "essentia" }, essOut);
-installLog << "Essentia out: " << essOut << "\n\n";
-binDir.getChildFile("essentia_checked.flag").replaceWithText("1");
+runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(),
+"--no-build-isolation", "git+github.com" }, madOut);
+installLog << "Madmom out: " << madOut << "\n\n";
 }
 if (installLog.isNotEmpty())
 binDir.getChildFile("install_log.txt").replaceWithText(installLog);
