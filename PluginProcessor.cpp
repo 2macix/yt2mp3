@@ -108,7 +108,7 @@ namespace
     juce::String extractKeyFromText(const juce::String& title, const juce::String& desc)
     {
         std::regex reLabel("(?:key|tonacja|scale)\\s*[:=-]?\\s*([A-Ga-g](?:#|b|sharp|flat)?\\s*(?:minor|major|min|maj|m)?)", std::regex_constants::icase);
-        std::regex reInline("\\b([A-Ga-g](?:#|b)?(?:minor|major|min|maj|m))\\b", std::regex_constants::icase);
+        std::regex reInline("(?:^|[^A-Za-z])([A-Ga-g](?:#|b)?(?:minor|major|min|maj|m))(?=$|[^A-Za-z])", std::regex_constants::icase);
 
         for (const auto& src : { title, desc })
         {
@@ -290,9 +290,10 @@ namespace
     bool isAnalyzerEnvReady(const juce::File& binDir)
     {
         auto pyExe = getAnalyzerPythonExecutable(binDir);
-if (!pyExe.existsAsFile())
-return false;
-juce::String out;
+        if (!pyExe.existsAsFile())
+            return false;
+
+        juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
 }
 void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
@@ -345,31 +346,30 @@ script << "import os, sys, tempfile, traceback\n"
 << "            fine_best_mag, fine_bpm = mag, c\n"
 << "    bpm_val = fine_bpm\n"
 << "    tuning = librosa.estimate_tuning(y=y_harm, sr=sr)\n"
-<< "    chroma_cens = librosa.feature.chroma_cens(y=y_harm, sr=sr, tuning=tuning, bins_per_octave=36)\n"
-<< "    chroma_bass = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, fmin=32.703, n_octaves=2, bins_per_octave=36)\n"
-<< "    c_h = np.mean(chroma_cens, axis=1)\n"
-<< "    c_b = np.mean(chroma_bass, axis=1)\n"
-<< "    c_h = c_h / (np.max(c_h) + 1e-8)\n"
-<< "    c_b = c_b / (np.max(c_b) + 1e-8)\n"
-<< "    chroma_vec = 0.55 * c_h + 0.45 * c_b\n"
-<< "    maj = np.array((6.35, 1.60, 3.48, 1.70, 4.45, 4.00, 1.80, 5.25, 1.80, 3.66, 1.85, 2.95))\n"
-<< "    min_p = np.array((6.40, 1.90, 3.52, 5.45, 1.75, 3.55, 1.90, 5.05, 4.10, 2.00, 3.60, 2.30))\n"
+<< "    chroma_h = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, fmin=130.81, n_octaves=4, bins_per_octave=36)\n"
+<< "    chroma_b = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, fmin=32.703, n_octaves=2, bins_per_octave=36)\n"
+<< "    c_h = np.mean(chroma_h, axis=1)\n"
+<< "    c_b = np.mean(chroma_b, axis=1)\n"
+<< "    c_h = c_h / (np.sum(c_h) + 1e-8)\n"
+<< "    c_b = c_b / (np.sum(c_b) + 1e-8)\n"
+<< "    cv = 0.55 * c_h + 0.45 * c_b\n"
+<< "    maj_steps = (0, 2, 4, 5, 7, 9, 11)\n"
+<< "    min_steps = (0, 2, 3, 5, 7, 8, 10)\n"
 << "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
-<< "    best_corr, best_key = -9.0, ''\n"
+<< "    best_score, best_key = -1e9, ''\n"
 << "    for i, note in enumerate(notes):\n"
-<< "        root_b = float(c_b.item(i))\n"
-<< "        fifth_b = float(c_b.item((i + 7) % 12))\n"
-<< "        fourth_b = float(c_b.item((i + 5) % 12))\n"
-<< "        b3 = float(chroma_vec.item((i + 3) % 12))\n"
-<< "        M3 = float(chroma_vec.item((i + 4) % 12))\n"
-<< "        triad_maj = 0.16 * root_b + 0.06 * fifth_b - 0.04 * fourth_b + 0.09 * (M3 - b3)\n"
-<< "        c_maj = float(np.corrcoef(chroma_vec, np.roll(maj, i)).item(1)) + triad_maj\n"
-<< "        if c_maj > best_corr:\n"
-<< "            best_corr, best_key = c_maj, note\n"
-<< "        triad_min = 0.16 * root_b + 0.06 * fifth_b - 0.04 * fourth_b + 0.09 * (b3 - M3) + 0.035\n"
-<< "        c_min = float(np.corrcoef(chroma_vec, np.roll(min_p, i)).item(1)) + triad_min\n"
-<< "        if c_min > best_corr:\n"
-<< "            best_corr, best_key = c_min, note + 'm'\n"
+<< "        in_maj = sum(float(cv.item((i + s) % 12)) for s in maj_steps)\n"
+<< "        out_maj = 1.0 - in_maj\n"
+<< "        root_maj = 1.4 * float(c_b.item(i)) + 0.7 * float(c_b.item((i + 7) % 12)) + 0.6 * float(cv.item((i + 4) % 12)) - 0.5 * float(c_b.item((i + 5) % 12))\n"
+<< "        score_maj = (in_maj - 1.35 * out_maj) + root_maj\n"
+<< "        if score_maj > best_score:\n"
+<< "            best_score, best_key = score_maj, note\n"
+<< "        in_min = sum(float(cv.item((i + s) % 12)) for s in min_steps)\n"
+<< "        out_min = 1.0 - in_min\n"
+<< "        root_min = 1.4 * float(c_b.item(i)) + 0.7 * float(c_b.item((i + 7) % 12)) + 0.6 * float(cv.item((i + 3) % 12)) - 0.5 * float(c_b.item((i + 5) % 12))\n"
+<< "        score_min = (in_min - 1.35 * out_min) + root_min + 0.03\n"
+<< "        if score_min > best_score:\n"
+<< "            best_score, best_key = score_min, note + 'm'\n"
 << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
 << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
 << "except Exception:\n"
