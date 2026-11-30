@@ -2,7 +2,6 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
-#include <atomic>
 
 class YouTubeZapierdalaczAudioProcessor : public juce::AudioProcessor
 {
@@ -14,7 +13,6 @@ public:
         juce::String keyText { "-" };
         bool isBusy { false };
         bool isReady { false };
-        float progress { 0.0f };
         juce::File readyFile;
     };
 
@@ -45,7 +43,6 @@ public:
 
     void startDownload(const juce::String& rawUrl);
     void analyzeLocalFile(const juce::File& file);
-    void setProgressStatus(const juce::String& status, float progressVal);
     StateSnapshot getStateSnapshot() const;
 
     juce::File getBinDirectory() const;
@@ -65,7 +62,6 @@ private:
     void processDownloadJob(const juce::String& url);
     void processLocalAnalysisJob(const juce::File& file);
     void updateState(const juce::String& status, bool busy, bool ready,
-                     float progressVal = 0.0f,
                      const juce::String& bpm = {}, const juce::String& key = {},
                      const juce::File& file = {});
 
