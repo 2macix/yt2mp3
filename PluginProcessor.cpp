@@ -363,6 +363,26 @@ res.key = k;
 }
 return res;
 }
+#if JUCE_WINDOWS
+void downloadAndExtractZipWindows(const juce::String& url, const juce::File& extractDir)
+{
+juce::String dummyOut;
+auto zipFile = extractDir.getParentDirectory().getChildFile("dl_" + juce::String(juce::Time::currentTimeMillis()) + ".zip");
+extractDir.createDirectory();
+juce::String psCmd = "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+"Invoke-WebRequest -Uri '" + url + "' -OutFile '" + zipFile.getFullPathName() + "' -UseBasicParsing; "
+"Expand-Archive -Path '" + zipFile.getFullPathName() + "' -DestinationPath '" + extractDir.getFullPathName() + "' -Force";
+runProcessDirect({ "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psCmd }, dummyOut);
+zipFile.deleteFile();
+}
+void downloadFileWindows(const juce::String& url, const juce::File& targetFile)
+{
+juce::String dummyOut;
+juce::String psCmd = "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+"Invoke-WebRequest -Uri '" + url + "' -OutFile '" + targetFile.getFullPathName() + "' -UseBasicParsing";
+runProcessDirect({ "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psCmd }, dummyOut);
+}
+#endif
 }
 YouTubeZapierdalaczAudioProcessor::WorkerThread::WorkerThread(YouTubeZapierdalaczAudioProcessor& p)
 : juce::Thread("YouTubeZapierdalaczWorker"), processor(p)
@@ -551,38 +571,40 @@ if (!ytdlp.existsAsFile())
 {
 auto target = binDir.getChildFile("yt-dlp.exe");
 auto url = juce::String("https://") + "github.com";
-runProcessDirect({ "curl.exe", "-fL", url, "-o", target.getFullPathName() }, dummyOut);
+downloadFileWindows(url, target);
 }
 if (!ffmpeg.existsAsFile())
 {
 auto target = binDir.getChildFile("ffmpeg.exe");
-auto zipFile = binDir.getChildFile("ffmpeg.zip");
 auto extractDir = binDir.getChildFile("ff_tmp");
-extractDir.createDirectory();
 auto url = juce::String("https://") + "github.com";
-runProcessDirect({ "curl.exe", "-fL", url, "-o", zipFile.getFullPathName() }, dummyOut);
-runProcessDirect({ "tar", "-xf", zipFile.getFullPathName(), "-C", extractDir.getFullPathName() }, dummyOut);
+downloadAndExtractZipWindows(url, extractDir);
 auto found = extractDir.findChildFiles(juce::File::findFiles, true, "ffmpeg.exe");
 if (found.size() > 0)
 found.getFirst().copyFileTo(target);
-zipFile.deleteFile();
 extractDir.deleteRecursively();
 }
 if (!deno.existsAsFile())
 {
-auto zipFile = binDir.getChildFile("deno.zip");
+auto target = binDir.getChildFile("deno.exe");
+auto extractDir = binDir.getChildFile("deno_tmp");
 auto url = juce::String("https://") + "github.com";
-runProcessDirect({ "curl.exe", "-fL", url, "-o", zipFile.getFullPathName() }, dummyOut);
-runProcessDirect({ "tar", "-xf", zipFile.getFullPathName(), "-C", binPath }, dummyOut);
-zipFile.deleteFile();
+downloadAndExtractZipWindows(url, extractDir);
+auto found = extractDir.findChildFiles(juce::File::findFiles, true, "deno.exe");
+if (found.size() > 0)
+found.getFirst().copyFileTo(target);
+extractDir.deleteRecursively();
 }
 if (!uv.existsAsFile())
 {
-auto zipFile = binDir.getChildFile("uv.zip");
+auto target = binDir.getChildFile("uv.exe");
+auto extractDir = binDir.getChildFile("uv_tmp");
 auto url = juce::String("https://") + "github.com";
-runProcessDirect({ "curl.exe", "-fL", url, "-o", zipFile.getFullPathName() }, dummyOut);
-runProcessDirect({ "tar", "-xf", zipFile.getFullPathName(), "-C", binPath }, dummyOut);
-zipFile.deleteFile();
+downloadAndExtractZipWindows(url, extractDir);
+auto found = extractDir.findChildFiles(juce::File::findFiles, true, "uv.exe");
+if (found.size() > 0)
+found.getFirst().copyFileTo(target);
+extractDir.deleteRecursively();
 uv = findExecutableInSystemOrBin(binDir, "uv");
 }
 #else
@@ -635,6 +657,11 @@ runProcessDirect({ uv.getFullPathName(), "venv", envDir.getFullPathName(), "--py
 runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(), "librosa", "soundfile" }, dummyOut);
 }
 writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"));
+if (!uv.existsAsFile())
+updateState("Blad pobierania uv - sprawdz polaczenie", false, false);
+else if (!isAnalyzerEnvReady(binDir))
+updateState("Blad instalacji librosa - sprobuj ponownie", false, false);
+else
 updateState("Gotowy - wklej link lub upusc plik audio", false, false);
 }
 void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& url)
