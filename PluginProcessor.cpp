@@ -184,6 +184,14 @@ namespace
                 if (ch == 'n') result += '\n';
                 else if (ch == 'r') result += '\r';
                 else if (ch == 't') result += '\t';
+                else if (ch == 'u' && i + 4 < json.length())
+                {
+                    auto hex = json.substring(i + 1, i + 5);
+                    auto code = (juce::juce_wchar) hex.getHexValue32();
+                    if (code > 0)
+                        result += code;
+                    i += 4;
+                }
                 else result += ch;
                 escaped = false;
             }
@@ -201,20 +209,6 @@ namespace
             }
         }
         return result;
-    }
-
-    bool runDirectProcess(const juce::StringArray& args, juce::String& outputOut, int timeoutMs = 180000)
-    {
-        juce::ChildProcess proc;
-        if (!proc.start(args))
-        {
-            outputOut = "Nie udalo sie uruchomic procesu: " + args[0];
-            return false;
-        }
-
-        outputOut = proc.readAllProcessOutput();
-        proc.waitForProcessToFinish(timeoutMs);
-        return proc.getExitCode() == 0;
     }
 
     bool runShellCommand(const juce::String& cmd)
@@ -320,24 +314,6 @@ namespace
        #endif
 
         return {};
-    }
-
-    juce::String extractFirstErrorLine(const juce::String& logOutput)
-    {
-        auto lines = juce::StringArray::fromLines(logOutput);
-        for (int i = lines.size() - 1; i >= 0; --i)
-        {
-            auto line = lines[i].trim();
-            if (line.startsWithIgnoreCase("ERROR:"))
-                return line.substring(0, 90);
-        }
-        for (int i = lines.size() - 1; i >= 0; --i)
-        {
-            auto line = lines[i].trim();
-            if (line.isNotEmpty())
-                return line.substring(0, 90);
-        }
-        return "Nieznany blad procesu yt-dlp";
     }
 }
 
@@ -545,60 +521,94 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
 
     updateState("Pobieranie i konwersja do 24-bit WAV...", true, false);
 
-    auto outTemplate = tempDir.getChildFile("%(title)s.%(ext)s").getFullPathName();
-
-    juce::StringArray args;
-    args.add(ytdlp.getFullPathName());
-    args.add("--no-playlist");
-    args.add("--no-part");
-    args.add("--force-overwrites");
-    args.add("--write-info-json");
-    args.add("--extractor-args");
-    args.add("youtube:player_client=web,default");
+    auto outTemplate = tempDir.getChildFile("raw_audio.%(ext)s").getFullPathName();
+    juce::StringArray cmdArgs;
+    cmdArgs.add(ytdlp.getFullPathName());
+    cmdArgs.add("--no-playlist");
+    cmdArgs.add("--no-part");
+    cmdArgs.add("--force-overwrites");
+    cmdArgs.add("--write-info-json");
+    cmdArgs.add("--extractor-args");
+    cmdArgs.add("youtube:player_client=web,default");
 
     if (ffmpeg.existsAsFile())
     {
-        args.add("--ffmpeg-location");
-        args.add(ffmpeg.getParentDirectory().getFullPathName());
+        cmdArgs.add("--ffmpeg-location");
+        cmdArgs.add(ffmpeg.getParentDirectory().getFullPathName());
     }
 
     if (deno.existsAsFile())
     {
-        args.add("--js-runtimes");
-        args.add("deno:" + deno.getFullPathName());
+        cmdArgs.add("--js-runtimes");
+        cmdArgs.add("deno:" + deno.getFullPathName());
     }
 
-    args.add("-x");
-    args.add("--audio-format");
-    args.add("wav");
-    args.add("--postprocessor-args");
-    args.add("ExtractAudio:-acodec pcm_s24le -ar 48000");
-    args.add("-o");
-    args.add(outTemplate);
-    args.add(url);
+    cmdArgs.add("-x");
+    cmdArgs.add("--audio-format");
+    cmdArgs.add("wav");
+    cmdArgs.add("--postprocessor-args");
+    cmdArgs.add("ExtractAudio:-acodec pcm_s24le -ar 48000");
+    cmdArgs.add("-o");
+    cmdArgs.add(outTemplate);
+    cmdArgs.add(url);
 
+    juce::ChildProcess proc;
+    bool started = proc.start(cmdArgs);
     juce::String procOutput;
-    bool ok = runDirectProcess(args, procOutput);
-    auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
+    int exitCode = -1;
 
-    if (!ok || wavFiles.isEmpty())
+    if (started)
     {
-        auto logFile = binDir.getParentDirectory().getChildFile("last_error.log");
-        logFile.replaceWithText(procOutput);
-        auto errMsg = extractFirstErrorLine(procOutput);
+        procOutput = proc.readAllProcessOutput();
+        proc.waitForProcessToFinish(180000);
+        exitCode = proc.getExitCode();
+    }
+
+    auto downloadedWav = tempDir.getChildFile("raw_audio.wav");
+    if (!downloadedWav.existsAsFile())
+    {
+        auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
+        if (wavFiles.size() > 0)
+            downloadedWav = wavFiles[0];
+    }
+
+    if (!started || exitCode != 0 || !downloadedWav.existsAsFile())
+    {
+        auto appDataLog = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+            .getChildFile("YouTubeToTrack")
+            .getChildFile("last_error.log");
+        appDataLog.replaceWithText(procOutput);
+
+        juce::String shortErr = "Blad pobierania - sprawdz link";
+        auto lines = juce::StringArray::fromLines(procOutput);
+        for (int i = lines.size() - 1; i >= 0; --i)
+        {
+            auto l = lines[i].trim();
+            if (l.startsWithIgnoreCase("ERROR:"))
+            {
+                shortErr = l.substring(0, 62);
+                break;
+            }
+        }
         tempDir.deleteRecursively();
-        updateState("Blad: " + errMsg, false, false);
+        updateState(shortErr, false, false);
         return;
     }
 
-    auto downloadedWav = wavFiles[0];
-    juce::String titleText = downloadedWav.getFileNameWithoutExtension();
+    juce::String titleText = "YouTube_Audio";
     juce::String descText;
 
-    auto jsonFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.info.json");
-    if (jsonFiles.size() > 0)
+    auto infoJson = tempDir.getChildFile("raw_audio.info.json");
+    if (!infoJson.existsAsFile())
     {
-        auto rawJson = jsonFiles[0].loadFileAsString();
+        auto jsonFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.info.json");
+        if (jsonFiles.size() > 0)
+            infoJson = jsonFiles[0];
+    }
+
+    if (infoJson.existsAsFile())
+    {
+        auto rawJson = infoJson.loadFileAsString();
         auto parsedTitle = extractJsonStringField(rawJson, "title");
         if (parsedTitle.isNotEmpty())
             titleText = parsedTitle;
@@ -629,8 +639,19 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
     if (finalFile.existsAsFile())
         finalFile.deleteFile();
 
-    downloadedWav.moveFileTo(finalFile);
+    if (!downloadedWav.moveFileTo(finalFile))
+    {
+        downloadedWav.copyFileTo(finalFile);
+        downloadedWav.deleteFile();
+    }
+
     tempDir.deleteRecursively();
+
+    if (!finalFile.existsAsFile())
+    {
+        updateState("Blad zapisu pliku WAV w Pobranych", false, false);
+        return;
+    }
 
     juce::String bpmDisplay = bpm.isNotEmpty() ? (bpm + " BPM") : "Nie wykryto";
     juce::String keyDisplay = "Nie wykryto";
