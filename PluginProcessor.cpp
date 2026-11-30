@@ -1,6 +1,10 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <regex>
+#include <cmath>
+#include <array>
+#include <vector>
+#include <algorithm>
 
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -8,6 +12,13 @@
 
 namespace
 {
+    struct AudioAnalysisResult
+    {
+        int bpm { 0 };
+        juce::String key;
+        int tuningCents { 0 };
+    };
+
     juce::String cleanUrl(const juce::String& raw)
     {
         auto u = raw.trim();
@@ -72,7 +83,7 @@ namespace
         return {};
     }
 
-    juce::String extractBpm(const juce::String& title, const juce::String& desc)
+    juce::String extractBpmFromText(const juce::String& title, const juce::String& desc)
     {
         std::regex re1("(?:bpm|tempo)\\s*[:=-]?\\s*(\\d{2,3}(?:\\.\\d{1,2})?)", std::regex_constants::icase);
         std::regex re2("(\\d{2,3}(?:\\.\\d{1,2})?)\\s*bpm", std::regex_constants::icase);
@@ -91,7 +102,7 @@ namespace
         return {};
     }
 
-    juce::String extractKey(const juce::String& title, const juce::String& desc)
+    juce::String extractKeyFromText(const juce::String& title, const juce::String& desc)
     {
         std::regex reLabel("(?:key|tonacja|scale)\\s*[:=-]?\\s*([A-Ga-g](?:#|b|sharp|flat)?\\s*(?:minor|major|min|maj|m)?)", std::regex_constants::icase);
         std::regex reInline("\\b([A-Ga-g](?:#|b)?(?:minor|major|min|maj|m))\\b", std::regex_constants::icase);
@@ -116,7 +127,7 @@ namespace
         return {};
     }
 
-    juce::String extractDetune(const juce::String& title, const juce::String& desc)
+    juce::String extractDetuneFromText(const juce::String& title, const juce::String& desc)
     {
         std::regex reDetune("detun(?:e|ed)?\\s*(?:by)?\\s*[:=-]?\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*(?:cents?|c)?", std::regex_constants::icase);
         std::regex reCents("([+-]\\d+)\\s*(?:cents?|c)\\b", std::regex_constants::icase);
@@ -146,483 +157,125 @@ namespace
         return {};
     }
 
-    bool runProcessDirect(const juce::StringArray& args, juce::String* capturedOut = nullptr, int timeoutMs = 180000)
+    AudioAnalysisResult analyzeAudioFileDSP(const juce::File& file)
     {
-        juce::ChildProcess proc;
-        if (!proc.start(args, 0))
-            return false;
+        AudioAnalysisResult result;
+        if (!file.existsAsFile())
+            return result;
 
-        if (capturedOut != nullptr)
-            *capturedOut = proc.readAllProcessOutput().trim();
+        juce::AudioFormatManager formatManager;
+        formatManager.registerBasicFormats();
 
-        proc.waitForProcessToFinish(timeoutMs);
-        return proc.getExitCode() == 0;
-    }
+        std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
+        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+            return result;
 
-    juce::File findExecutableInSystemOrBin(const juce::File& binDir, const juce::String& baseName)
-    {
-       #if JUCE_WINDOWS
-        auto exeName = baseName + ".exe";
-        auto localFile = binDir.getChildFile(exeName);
-        if (localFile.existsAsFile())
-            return localFile;
+        const double srcRate = reader->sampleRate;
+        const int64 maxSamplesToRead = static_cast<int64>(std::min<double>(reader->lengthInSamples, srcRate * 150.0));
+        const int64 startSample = reader->lengthInSamples > maxSamplesToRead
+            ? (reader->lengthInSamples - maxSamplesToRead) / 4
+            : 0;
 
-        auto appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
-        auto reaperBinFile = appData.getChildFile("REAPER").getChildFile("YoutubeToReaper").getChildFile("bin").getChildFile(exeName);
-        if (reaperBinFile.existsAsFile())
-            return reaperBinFile;
+        const int blockSize = 65536;
+        juce::AudioBuffer<float> readBuf(static_cast<int>(reader->numChannels), blockSize);
 
-        juce::String whereOut;
-        if (runProcessDirect({ "where.exe", exeName }, &whereOut, 10000) && whereOut.isNotEmpty())
+        // Downsample to ~11025 Hz mono for fast & ultra-clean rhythmic + harmonic analysis
+        const int decim = std::max(1, static_cast<int>(std::round(srcRate / 11025.0)));
+        const double procRate = srcRate / static_cast<double>(decim);
+
+        std::vector<float> mono;
+        mono.reserve(static_cast<size_t>(maxSamplesToRead / decim) + 1024);
+
+        int64 pos = startSample;
+        int64 remaining = maxSamplesToRead;
+        double acc = 0.0;
+        int accCount = 0;
+
+        while (remaining > 0)
         {
-            auto lines = juce::StringArray::fromLines(whereOut);
-            for (const auto& line : lines)
-            {
-                juce::File f(line.trim());
-                if (f.existsAsFile())
-                    return f;
-            }
-        }
-
-        juce::StringArray extraDirs {
-            "C:\\ffmpeg\\bin",
-            "C:\\yt-dlp",
-            juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("scoop\\shims").getFullPathName(),
-            juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".deno\\bin").getFullPathName(),
-            "C:\\ProgramData\\chocolatey\\bin"
-        };
-        for (const auto& dir : extraDirs)
-        {
-            juce::File f = juce::File(dir).getChildFile(exeName);
-            if (f.existsAsFile())
-                return f;
-        }
-       #else
-        auto localFile = binDir.getChildFile(baseName);
-        if (localFile.existsAsFile())
-            return localFile;
-
-        auto appSupport = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
-        auto reaperBinFile = appSupport.getChildFile("REAPER").getChildFile("YoutubeToReaper").getChildFile("bin").getChildFile(baseName);
-        if (reaperBinFile.existsAsFile())
-            return reaperBinFile;
-
-        juce::String whichOut;
-        if (runProcessDirect({ "/bin/sh", "-c", "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.deno/bin\" which " + baseName + " 2>/dev/null" }, &whichOut, 10000) && whichOut.isNotEmpty())
-        {
-            juce::File f(whichOut.trim());
-            if (f.existsAsFile())
-                return f;
-        }
-
-        juce::StringArray extraDirs {
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".deno/bin").getFullPathName()
-        };
-        for (const auto& dir : extraDirs)
-        {
-            juce::File f = juce::File(dir).getChildFile(baseName);
-            if (f.existsAsFile())
-                return f;
-        }
-       #endif
-
-        return {};
-    }
-
-    juce::File resolveDownloadsFolder()
-    {
-       #if JUCE_WINDOWS
-        HKEY hKey = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER,
-                          L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
-                          0, KEY_READ, &hKey) == ERROR_SUCCESS)
-        {
-            wchar_t rawBuf[1024] = { 0 };
-            DWORD bufSize = sizeof(rawBuf);
-            DWORD type = 0;
-            if (RegQueryValueExW(hKey, L"{374DE290-123F-4565-9164-39C4925E467B}", nullptr, &type,
-                                 reinterpret_cast<LPBYTE>(rawBuf), &bufSize) == ERROR_SUCCESS)
-            {
-                RegCloseKey(hKey);
-                wchar_t expandedBuf[1024] = { 0 };
-                ExpandEnvironmentStringsW(rawBuf, expandedBuf, 1024);
-                juce::File customDownloads(juce::String(expandedBuf).trim());
-                if (customDownloads.exists() && customDownloads.isDirectory())
-                    return customDownloads;
-            }
-            else
-            {
-                RegCloseKey(hKey);
-            }
-        }
-       #endif
-
-        return juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads");
-    }
-}
-
-YouTubeZapierdalaczAudioProcessor::WorkerThread::WorkerThread(YouTubeZapierdalaczAudioProcessor& p)
-    : juce::Thread("YouTubeZapierdalaczWorker"), processor(p)
-{
-}
-
-void YouTubeZapierdalaczAudioProcessor::WorkerThread::run()
-{
-    processor.ensureToolsInstalled();
-
-    while (!threadShouldExit())
-    {
-        juce::String urlToProcess;
-        {
-            const juce::ScopedLock sl(processor.stateLock);
-            if (processor.hasPendingJob)
-            {
-                urlToProcess = processor.pendingUrl;
-                processor.hasPendingJob = false;
-            }
-        }
-
-        if (urlToProcess.isNotEmpty())
-            processor.processDownloadJob(urlToProcess);
-        else
-            wait(150);
-    }
-}
-
-YouTubeZapierdalaczAudioProcessor::YouTubeZapierdalaczAudioProcessor()
-    : AudioProcessor(BusesProperties()
-                     .withInput("Input", juce::AudioChannelSet::stereo(), true)
-                     .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      worker(*this)
-{
-    getBinDirectory().createDirectory();
-    getOutputDirectory().createDirectory();
-    worker.startThread();
-}
-
-YouTubeZapierdalaczAudioProcessor::~YouTubeZapierdalaczAudioProcessor()
-{
-    worker.stopThread(5000);
-}
-
-juce::File YouTubeZapierdalaczAudioProcessor::getBinDirectory() const
-{
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("YouTubeZapierdalacz")
-        .getChildFile("bin");
-}
-
-juce::File YouTubeZapierdalaczAudioProcessor::getOutputDirectory() const
-{
-    return resolveDownloadsFolder();
-}
-
-void YouTubeZapierdalaczAudioProcessor::updateState(const juce::String& status, bool busy, bool ready,
-                                                    const juce::String& bpm, const juce::String& key,
-                                                    const juce::File& file)
-{
-    const juce::ScopedLock sl(stateLock);
-    currentState.statusText = status;
-    currentState.isBusy = busy;
-    currentState.isReady = ready;
-    if (bpm.isNotEmpty()) currentState.bpmText = bpm;
-    if (key.isNotEmpty()) currentState.keyText = key;
-    if (file.existsAsFile()) currentState.readyFile = file;
-}
-
-YouTubeZapierdalaczAudioProcessor::StateSnapshot YouTubeZapierdalaczAudioProcessor::getStateSnapshot() const
-{
-    const juce::ScopedLock sl(stateLock);
-    return currentState;
-}
-
-void YouTubeZapierdalaczAudioProcessor::startDownload(const juce::String& rawUrl)
-{
-    auto cleaned = cleanUrl(rawUrl);
-    if (cleaned.isEmpty())
-    {
-        updateState("Wklej poprawny link https://...", false, false);
-        return;
-    }
-
-    {
-        const juce::ScopedLock sl(stateLock);
-        currentState.statusText = "Przygotowywanie pobierania...";
-        currentState.isBusy = true;
-        currentState.isReady = false;
-        currentState.bpmText = "-";
-        currentState.keyText = "-";
-        currentState.readyFile = juce::File();
-        pendingUrl = cleaned;
-        hasPendingJob = true;
-    }
-    worker.notify();
-}
-
-void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
-{
-    auto binDir = getBinDirectory();
-    binDir.createDirectory();
-
-    auto ytdlp = findExecutableInSystemOrBin(binDir, "yt-dlp");
-    auto ffmpeg = findExecutableInSystemOrBin(binDir, "ffmpeg");
-    auto deno = findExecutableInSystemOrBin(binDir, "deno");
-
-    if (ytdlp.existsAsFile() && ffmpeg.existsAsFile() && deno.existsAsFile())
-    {
-        updateState("Gotowy - wklej link z YouTube", false, false);
-        return;
-    }
-
-    updateState("Pierwsze uruchomienie: pobieranie narzedzi...", true, false);
-    auto binPath = binDir.getFullPathName();
-
-   #if JUCE_WINDOWS
-    if (!ytdlp.existsAsFile())
-    {
-        auto target = binDir.getChildFile("yt-dlp.exe");
-        runProcessDirect({ "curl.exe", "-fL", "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", "-o", target.getFullPathName() });
-    }
-
-    if (!ffmpeg.existsAsFile())
-    {
-        auto target = binDir.getChildFile("ffmpeg.exe");
-        auto zipFile = binDir.getChildFile("ffmpeg.zip");
-        auto extractDir = binDir.getChildFile("ff_tmp");
-        extractDir.createDirectory();
-        runProcessDirect({ "curl.exe", "-fL", "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip", "-o", zipFile.getFullPathName() });
-        runProcessDirect({ "tar.exe", "-xf", zipFile.getFullPathName(), "-C", extractDir.getFullPathName() });
-        auto found = extractDir.findChildFiles(juce::File::findFiles, true, "ffmpeg.exe");
-        if (found.size() > 0)
-            found[0].copyFileTo(target);
-        zipFile.deleteFile();
-        extractDir.deleteRecursively();
-    }
-
-    if (!deno.existsAsFile())
-    {
-        auto zipFile = binDir.getChildFile("deno.zip");
-        runProcessDirect({ "curl.exe", "-fL", "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip", "-o", zipFile.getFullPathName() });
-        runProcessDirect({ "tar.exe", "-xf", zipFile.getFullPathName(), "-C", binPath });
-        zipFile.deleteFile();
-    }
-   #else
-    if (!ytdlp.existsAsFile())
-    {
-        auto target = binDir.getChildFile("yt-dlp");
-        runProcessDirect({ "/bin/sh", "-c", "curl -fL 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos' -o '" + target.getFullPathName() + "' && chmod +x '" + target.getFullPathName() + "'" });
-    }
-
-    if (!ffmpeg.existsAsFile())
-    {
-        auto target = binDir.getChildFile("ffmpeg");
-        auto zipFile = binDir.getChildFile("ffmpeg.zip");
-        runProcessDirect({ "/bin/sh", "-c", "curl -fL 'https://evermeet.cx/ffmpeg/getrelease/zip' -o '" + zipFile.getFullPathName() + "' && unzip -o '" + zipFile.getFullPathName() + "' -d '" + binPath + "' && chmod +x '" + target.getFullPathName() + "'" });
-        zipFile.deleteFile();
-    }
-
-    if (!deno.existsAsFile())
-    {
-        auto target = binDir.getChildFile("deno");
-        auto zipFile = binDir.getChildFile("deno.zip");
-        runProcessDirect({ "/bin/sh", "-c", "uname -m | grep -q arm64 && URL='https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip' || URL='https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip'; curl -fL \"$URL\" -o '" + zipFile.getFullPathName() + "' && unzip -o '" + zipFile.getFullPathName() + "' -d '" + binPath + "' && chmod +x '" + target.getFullPathName() + "'" });
-        zipFile.deleteFile();
-    }
-   #endif
-
-    updateState("Gotowy - wklej link z YouTube", false, false);
-}
-
-void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& url)
-{
-    auto binDir = getBinDirectory();
-    auto outDir = getOutputDirectory();
-    outDir.createDirectory();
-
-    auto ytdlp = findExecutableInSystemOrBin(binDir, "yt-dlp");
-    auto ffmpeg = findExecutableInSystemOrBin(binDir, "ffmpeg");
-    auto deno = findExecutableInSystemOrBin(binDir, "deno");
-
-    if (!ytdlp.existsAsFile())
-    {
-        ensureToolsInstalled();
-        ytdlp = findExecutableInSystemOrBin(binDir, "yt-dlp");
-        ffmpeg = findExecutableInSystemOrBin(binDir, "ffmpeg");
-        deno = findExecutableInSystemOrBin(binDir, "deno");
-    }
-
-    if (!ytdlp.existsAsFile())
-    {
-        updateState("Brak yt-dlp - sprawdz polaczenie z internetem", false, false);
-        return;
-    }
-
-    auto jobId = "ytz_" + juce::String(juce::Time::currentTimeMillis());
-    auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(jobId);
-    tempDir.createDirectory();
-
-    updateState("Pobieranie...", true, false);
-
-    auto titleFile = tempDir.getChildFile("title.txt");
-    auto descFile = tempDir.getChildFile("desc.txt");
-
-    juce::StringArray metaArgs;
-    metaArgs.add(ytdlp.getFullPathName());
-    metaArgs.add("--no-playlist");
-    metaArgs.add("--skip-download");
-    metaArgs.add("--encoding");
-    metaArgs.add("utf-8");
-    if (deno.existsAsFile())
-    {
-        metaArgs.add("--js-runtimes");
-        metaArgs.add("deno:" + deno.getFullPathName());
-    }
-    metaArgs.add("--print-to-file");
-    metaArgs.add("%(title)s");
-    metaArgs.add(titleFile.getFullPathName());
-    metaArgs.add("--print-to-file");
-    metaArgs.add("%(description)s");
-    metaArgs.add(descFile.getFullPathName());
-    metaArgs.add(url);
-
-    runProcessDirect(metaArgs, nullptr, 60000);
-
-    juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
-    juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
-
-    auto bpm = extractBpm(titleText, descText);
-    auto key = extractKey(titleText, descText);
-    auto detune = extractDetune(titleText, descText);
-
-    juce::StringArray metaParts;
-    if (bpm.isNotEmpty())
-        metaParts.add(bpm + " BPM");
-
-    if (key.isNotEmpty() && detune.isNotEmpty())
-        metaParts.add(key + " (" + detune + ")");
-    else if (key.isNotEmpty())
-        metaParts.add(key);
-    else if (detune.isNotEmpty())
-        metaParts.add("x (" + detune + ")");
-
-    juce::String metaSuffix;
-    if (metaParts.size() > 0)
-        metaSuffix = " [" + metaParts.joinIntoString(" - ") + "]";
-
-    auto startTimestamp = juce::Time::getCurrentTime();
-
-    juce::String outTemplate = outDir.getChildFile("%(title)s" + metaSuffix + ".%(ext)s").getFullPathName();
-
-    juce::StringArray dlArgs;
-    dlArgs.add(ytdlp.getFullPathName());
-    dlArgs.add("--no-playlist");
-    dlArgs.add("--no-part");
-    dlArgs.add("--force-overwrites");
-    dlArgs.add("--windows-filenames");
-    if (ffmpeg.existsAsFile())
-    {
-        dlArgs.add("--ffmpeg-location");
-        dlArgs.add(ffmpeg.getParentDirectory().getFullPathName());
-    }
-    if (deno.existsAsFile())
-    {
-        dlArgs.add("--js-runtimes");
-        dlArgs.add("deno:" + deno.getFullPathName());
-    }
-    dlArgs.add("-x");
-    dlArgs.add("--audio-format");
-    dlArgs.add("wav");
-    dlArgs.add("--postprocessor-args");
-    dlArgs.add("ExtractAudio:-acodec pcm_s24le -ar 48000");
-    dlArgs.add("-o");
-    dlArgs.add(outTemplate);
-    dlArgs.add(url);
-
-    juce::String errOut;
-    bool ok = runProcessDirect(dlArgs, &errOut, 180000);
-
-    tempDir.deleteRecursively();
-
-    auto allWavs = outDir.findChildFiles(juce::File::findFiles, false, "*.wav");
-    juce::File newestWav;
-    juce::Time newestTime;
-
-    for (const auto& f : allWavs)
-    {
-        auto modTime = f.getLastModificationTime();
-        if (modTime >= startTimestamp - juce::RelativeTime::seconds(5))
-        {
-            if (!newestWav.existsAsFile() || modTime > newestTime)
-            {
-                newestWav = f;
-                newestTime = modTime;
-            }
-        }
-    }
-
-    if (!ok || !newestWav.existsAsFile())
-    {
-        juce::String shortErr = "Blad pobierania - sprawdz link";
-        auto lines = juce::StringArray::fromLines(errOut);
-        for (int i = lines.size() - 1; i >= 0; --i)
-        {
-            auto line = lines[i].trim();
-            if (line.startsWithIgnoreCase("ERROR:"))
-            {
-                shortErr = "Blad: " + line.substring(6).trim().substring(0, 48);
+            int toRead = static_cast<int>(std::min<int64>(blockSize, remaining));
+            if (!reader->read(&readBuf, 0, toRead, pos, true, true))
                 break;
+
+            int numCh = readBuf.getNumChannels();
+            for (int i = 0; i < toRead; ++i)
+            {
+                float s = 0.0f;
+                for (int ch = 0; ch < numCh; ++ch)
+                    s += readBuf.getSample(ch, i);
+                s /= static_cast<float>(std::max(1, numCh));
+
+                acc += static_cast<double>(s);
+                ++accCount;
+                if (accCount >= decim)
+                {
+                    mono.push_back(static_cast<float>(acc / static_cast<double>(accCount)));
+                    acc = 0.0;
+                    accCount = 0;
+                }
             }
+
+            pos += toRead;
+            remaining -= toRead;
         }
-        updateState(shortErr, false, false);
-        return;
-    }
 
-    juce::String bpmDisplay = bpm.isNotEmpty() ? (bpm + " BPM") : "Nie wykryto";
-    juce::String keyDisplay = "Nie wykryto";
-    if (key.isNotEmpty() && detune.isNotEmpty())
-        keyDisplay = key + " (" + detune + ")";
-    else if (key.isNotEmpty())
-        keyDisplay = key;
-    else if (detune.isNotEmpty())
-        keyDisplay = "x (" + detune + ")";
+        if (mono.size() < static_cast<size_t>(procRate * 3.0))
+            return result;
 
-    updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, bpmDisplay, keyDisplay, newestWav);
-}
+        // 1. High-resolution FFT (8192) for HPCP Key Detection + Tuning Estimation + Multi-band Spectral Flux BPM
+        constexpr int fftOrder = 13; // 8192 samples (~0.74s window @ 11025 Hz -> ~1.34 Hz bin resolution)
+        constexpr int fftSize = 1 << fftOrder;
+        constexpr int hopSize = 512; // ~21.5 frames/sec
 
-const juce::String YouTubeZapierdalaczAudioProcessor::getName() const { return "YouTube Zapierdalacz"; }
-bool YouTubeZapierdalaczAudioProcessor::acceptsMidi() const { return false; }
-bool YouTubeZapierdalaczAudioProcessor::producesMidi() const { return false; }
-bool YouTubeZapierdalaczAudioProcessor::isMidiEffect() const { return false; }
-double YouTubeZapierdalaczAudioProcessor::getTailLengthSeconds() const { return 0.0; }
-int YouTubeZapierdalaczAudioProcessor::getNumPrograms() { return 1; }
-int YouTubeZapierdalaczAudioProcessor::getCurrentProgram() { return 0; }
-void YouTubeZapierdalaczAudioProcessor::setCurrentProgram(int) {}
-const juce::String YouTubeZapierdalaczAudioProcessor::getProgramName(int) { return {}; }
-void YouTubeZapierdalaczAudioProcessor::changeProgramName(int, const juce::String&) {}
+        juce::dsp::FFT fft(fftOrder);
+        std::vector<float> window(fftSize);
+        for (int i = 0; i < fftSize; ++i)
+            window[i] = 0.5f * (1.0f - std::cos(2.0f * juce::MathConstants<float>::pi * static_cast<float>(i) / static_cast<float>(fftSize - 1)));
 
-void YouTubeZapierdalaczAudioProcessor::prepareToPlay(double, int) {}
-void YouTubeZapierdalaczAudioProcessor::releaseResources() {}
+        std::vector<float> fftData(fftSize * 2, 0.0f);
+        std::vector<float> prevMag(fftSize / 2, 0.0f);
+        std::vector<double> onsetEnv;
+        onsetEnv.reserve(mono.size() / hopSize + 16);
 
-void YouTubeZapierdalaczAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
-{
-    juce::ScopedNoDenormals noDenormals;
-    for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
-        buffer.clear(ch, 0, buffer.getNumSamples());
-}
+        // 36-bin HPCP (3 bins per semitone = 33.3 cents resolution) for tuning & harmonic pitch profile
+        std::array<double, 36> hpcp36 {};
+        std::array<double, 12> bassChroma {};
 
-bool YouTubeZapierdalaczAudioProcessor::hasEditor() const { return true; }
+        const int minBin = std::max(1, static_cast<int>(std::floor(35.0 * fftSize / procRate)));
+        const int maxBin = std::min(fftSize / 2 - 1, static_cast<int>(std::ceil(4200.0 * fftSize / procRate)));
 
-juce::AudioProcessorEditor* YouTubeZapierdalaczAudioProcessor::createEditor()
-{
-    return new YouTubeZapierdalaczAudioProcessorEditor(*this);
-}
+        for (size_t offset = 0; offset + fftSize <= mono.size(); offset += hopSize)
+        {
+            std::fill(fftData.begin(), fftData.end(), 0.0f);
+            double frameEnergy = 0.0;
+            for (int i = 0; i < fftSize; ++i)
+            {
+                float v = mono[offset + static_cast<size_t>(i)] * window[i];
+                fftData[static_cast<size_t>(i)] = v;
+                frameEnergy += static_cast<double>(v * v);
+            }
 
-void YouTubeZapierdalaczAudioProcessor::getStateInformation(juce::MemoryBlock&) {}
-void YouTubeZapierdalaczAudioProcessor::setStateInformation(const void*, int) {}
+            if (frameEnergy < 1e-8)
+            {
+                onsetEnv.push_back(0.0);
+                continue;
+            }
 
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
-{
-    return new YouTubeZapierdalaczAudioProcessor();
-}
+            fft.performFrequencyOnlyForwardTransform(fftData.data());
+
+            double fluxLow = 0.0;
+            double fluxMid = 0.0;
+            double fluxHigh = 0.0;
+
+            for (int b = minBin; b <= maxBin; ++b)
+            {
+                float mag = fftData[static_cast<size_t>(b)];
+                float diff = std::max(0.0f, mag - prevMag[static_cast<size_t>(b)]);
+                prevMag[static_cast<size_t>(b)] = mag;
+
+                double freq = static_cast<double>(b) * procRate / static_cast<double>(fftSize);
+                if (freq < 180.0)
+                    fluxLow += static_cast<double>(diff);
+                else if (freq < 2000.0)
+                    fluxMid += static_cast<double>(diff);
+                else
