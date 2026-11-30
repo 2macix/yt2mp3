@@ -295,7 +295,7 @@ return false;
 juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
 }
-     void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+      void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -320,7 +320,7 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
                << "    onset_env = 0.55 * onset_low + 0.45 * onset_snare\n"
                << "    tg = librosa.feature.tempogram(onset_envelope=onset_env, sr=sr, win_length=384)\n"
                << "    tg_mean = np.mean(tg, axis=1)\n"
-               << "    freqs = librosa.tempo_frequencies(tg.shape, sr=sr)\n"
+               << "    freqs = librosa.tempo_frequencies(384, sr=sr)\n"
                << "    valid_mask = np.isfinite(freqs) & (freqs > 0)\n"
                << "    f_asc = np.flip(np.compress(valid_mask, freqs))\n"
                << "    t_asc = np.flip(np.compress(valid_mask, tg_mean))\n"
