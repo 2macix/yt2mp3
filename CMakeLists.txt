@@ -5,7 +5,16 @@ project(YouTubeZapierdalacz VERSION 1.0.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_subdirectory(JUCE)
+include(FetchContent)
+set(JUCE_HOST "github.com")
+set(JUCE_PATH "juce-framework/JUCE.git")
+FetchContent_Declare(
+    juce
+    GIT_REPOSITORY "https://${JUCE_HOST}/${JUCE_PATH}"
+    GIT_TAG 8.0.4
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(juce)
 
 juce_add_plugin(YouTubeZapierdalacz
     COMPANY_NAME "FFsociety"
