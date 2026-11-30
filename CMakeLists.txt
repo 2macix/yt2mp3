@@ -1,5 +1,4 @@
 cmake_minimum_required(VERSION 3.22)
-
 project(YouTubeZapierdalacz VERSION 1.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -15,24 +14,21 @@ juce_add_plugin(YouTubeZapierdalacz
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
-    PLUGIN_MANUFACTURER_CODE FFso
-    PLUGIN_CODE YtZp
+    PLUGIN_MANUFACTURER_CODE FFsc
+    PLUGIN_CODE Ytzp
     FORMATS VST3
-    PRODUCT_NAME "YouTube Zapierdalacz"
-)
+    PRODUCT_NAME "YouTube Zapierdalacz")
 
 target_sources(YouTubeZapierdalacz
     PRIVATE
         PluginProcessor.cpp
-        PluginEditor.cpp
-)
+        PluginEditor.cpp)
 
 target_compile_definitions(YouTubeZapierdalacz
     PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
-        JUCE_VST3_CAN_REPLACE_VST2=0
-)
+        JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_link_libraries(YouTubeZapierdalacz
     PRIVATE
@@ -41,5 +37,4 @@ target_link_libraries(YouTubeZapierdalacz
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
-        juce::juce_recommended_warning_flags
-)
+        juce::juce_recommended_warning_flags)
