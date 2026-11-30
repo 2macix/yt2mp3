@@ -45,6 +45,7 @@ public:
 
     void startDownload(const juce::String& rawUrl);
     void analyzeLocalFile(const juce::File& file);
+    void setProgressStatus(const juce::String& status, float progressVal);
     StateSnapshot getStateSnapshot() const;
 
     juce::File getBinDirectory() const;
