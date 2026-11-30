@@ -254,7 +254,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
 
         g.setColour(juce::Colour(0xff6ee7b7));
         g.setFont(juce::Font(juce::FontOptions(11.5f)));
-        g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
+g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
 dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
 juce::Justification::centred);
 }
