@@ -203,36 +203,33 @@ namespace
         return result;
     }
 
-    struct CmdResult
+    bool runDirectProcess(const juce::StringArray& args, juce::String& outputOut, int timeoutMs = 180000)
     {
-        bool success = false;
-        juce::String output;
-    };
-
-    CmdResult runShellCommandWithOutput(const juce::String& cmd)
-    {
-        CmdResult res;
         juce::ChildProcess proc;
-       #if JUCE_WINDOWS
-        juce::StringArray args { "cmd.exe", "/c", cmd + " 2>&1" };
-       #else
-        juce::StringArray args { "/bin/sh", "-c", cmd + " 2>&1" };
-       #endif
-        if (!proc.start(args, 0))
+        if (!proc.start(args))
         {
-            res.output = "Nie udalo sie uruchomic procesu";
-            return res;
+            outputOut = "Nie udalo sie uruchomic procesu: " + args[0];
+            return false;
         }
 
-        res.output = proc.readAllProcessOutput();
-        proc.waitForProcessToFinish(180000);
-        res.success = (proc.getExitCode() == 0);
-        return res;
+        outputOut = proc.readAllProcessOutput();
+        proc.waitForProcessToFinish(timeoutMs);
+        return proc.getExitCode() == 0;
     }
 
     bool runShellCommand(const juce::String& cmd)
     {
-        return runShellCommandWithOutput(cmd).success;
+        juce::ChildProcess proc;
+       #if JUCE_WINDOWS
+        juce::StringArray args { "cmd.exe", "/c", cmd };
+       #else
+        juce::StringArray args { "/bin/sh", "-c", cmd };
+       #endif
+        if (!proc.start(args, 0))
+            return false;
+
+        proc.waitForProcessToFinish(180000);
+        return proc.getExitCode() == 0;
     }
 
     juce::String captureShellOutput(const juce::String& cmd)
@@ -251,34 +248,6 @@ namespace
         if (proc.getExitCode() == 0)
             return out;
         return {};
-    }
-
-    juce::String extractCleanErrorMessage(const juce::String& rawOutput)
-    {
-        auto lines = juce::StringArray::fromLines(rawOutput);
-        for (int i = lines.size() - 1; i >= 0; --i)
-        {
-            auto line = lines[i].trim();
-            if (line.containsIgnoreCase("ERROR:"))
-            {
-                int pos = line.indexOfIgnoreCase("ERROR:");
-                auto msg = line.substring(pos + 6).trim();
-                if (msg.length() > 95)
-                    msg = msg.substring(0, 92) + "...";
-                return msg;
-            }
-        }
-        for (int i = lines.size() - 1; i >= 0; --i)
-        {
-            auto line = lines[i].trim();
-            if (line.isNotEmpty())
-            {
-                if (line.length() > 95)
-                    line = line.substring(0, 92) + "...";
-                return line;
-            }
-        }
-        return "Nieznany blad yt-dlp";
     }
 
     juce::File findExecutableInSystemOrBin(const juce::File& binDir, const juce::String& baseName)
@@ -351,6 +320,24 @@ namespace
        #endif
 
         return {};
+    }
+
+    juce::String extractFirstErrorLine(const juce::String& logOutput)
+    {
+        auto lines = juce::StringArray::fromLines(logOutput);
+        for (int i = lines.size() - 1; i >= 0; --i)
+        {
+            auto line = lines[i].trim();
+            if (line.startsWithIgnoreCase("ERROR:"))
+                return line.substring(0, 90);
+        }
+        for (int i = lines.size() - 1; i >= 0; --i)
+        {
+            auto line = lines[i].trim();
+            if (line.isNotEmpty())
+                return line.substring(0, 90);
+        }
+        return "Nieznany blad procesu yt-dlp";
     }
 }
 
@@ -559,30 +546,46 @@ void YouTubeToTrackAudioProcessor::processDownloadJob(const juce::String& url)
     updateState("Pobieranie i konwersja do 24-bit WAV...", true, false);
 
     auto outTemplate = tempDir.getChildFile("%(title)s.%(ext)s").getFullPathName();
-    juce::String ffmpegArg;
+
+    juce::StringArray args;
+    args.add(ytdlp.getFullPathName());
+    args.add("--no-playlist");
+    args.add("--no-part");
+    args.add("--force-overwrites");
+    args.add("--write-info-json");
+    args.add("--extractor-args");
+    args.add("youtube:player_client=web,default");
+
     if (ffmpeg.existsAsFile())
-        ffmpegArg = " --ffmpeg-location \"" + ffmpeg.getParentDirectory().getFullPathName() + "\"";
+    {
+        args.add("--ffmpeg-location");
+        args.add(ffmpeg.getParentDirectory().getFullPathName());
+    }
 
-    juce::String denoArg;
     if (deno.existsAsFile())
-        denoArg = " --js-runtimes \"deno:" + deno.getFullPathName() + "\"";
+    {
+        args.add("--js-runtimes");
+        args.add("deno:" + deno.getFullPathName());
+    }
 
-    juce::String cmd = "\"" + ytdlp.getFullPathName() + "\""
-        + " --no-playlist --no-part --force-overwrites --write-info-json"
-        + " --extractor-args \"youtube:player_client=web,default\""
-        + ffmpegArg
-        + denoArg
-        + " -x --audio-format wav"
-        + " --postprocessor-args \"ExtractAudio:-acodec pcm_s24le -ar 48000\""
-        + " -o \"" + outTemplate + "\""
-        + " \"" + url + "\"";
+    args.add("-x");
+    args.add("--audio-format");
+    args.add("wav");
+    args.add("--postprocessor-args");
+    args.add("ExtractAudio:-acodec pcm_s24le -ar 48000");
+    args.add("-o");
+    args.add(outTemplate);
+    args.add(url);
 
-    auto cmdRes = runShellCommandWithOutput(cmd);
+    juce::String procOutput;
+    bool ok = runDirectProcess(args, procOutput);
     auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 
-    if (!cmdRes.success || wavFiles.isEmpty())
+    if (!ok || wavFiles.isEmpty())
     {
-        auto errMsg = extractCleanErrorMessage(cmdRes.output);
+        auto logFile = binDir.getParentDirectory().getChildFile("last_error.log");
+        logFile.replaceWithText(procOutput);
+        auto errMsg = extractFirstErrorLine(procOutput);
         tempDir.deleteRecursively();
         updateState("Blad: " + errMsg, false, false);
         return;
