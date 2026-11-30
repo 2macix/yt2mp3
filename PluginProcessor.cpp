@@ -475,28 +475,28 @@ struct TickHandlers
 static void onLocalAnalysis(YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float stagePct)
 {
 double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
-float p = stagePct >= 0.0f ? stagePct : juce::jmin(0.92f, static_cast(elapsed / 4.0));
+float p = stagePct >= 0.0f ? stagePct : std::min<float>(0.92f, static_cast(elapsed / 4.0));
 int pctInt = juce::roundToInt(p * 100.0f);
 self->setProgressStatus("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", p);
 }
 static void onMeta(YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float)
 {
 double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
-float p = juce::jmin(0.10f, static_cast(elapsed * 0.03));
+float p = std::min<float>(0.10f, static_cast(elapsed * 0.03));
 int pctInt = juce::roundToInt(p * 100.0f);
 self->setProgressStatus("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", p);
 }
 static void onDownload(YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float dlPct)
 {
 double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
-float p = dlPct >= 0.0f ? (0.10f + 0.65f * dlPct) : juce::jmin(0.70f, 0.10f + static_cast(elapsed * 0.06));
+float p = dlPct >= 0.0f ? (0.10f + 0.65f * dlPct) : std::min<float>(0.70f, 0.10f + static_cast(elapsed * 0.06));
 int pctInt = juce::roundToInt(p * 100.0f);
 self->setProgressStatus("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", p);
 }
 static void onAnalysis(YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float stgPct)
 {
 double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
-float p = stgPct >= 0.0f ? (0.75f + 0.25f * stgPct) : juce::jmin(0.98f, 0.76f + static_cast(elapsed * 0.02));
+float p = stgPct >= 0.0f ? (0.75f + 0.25f * stgPct) : std::min<float>(0.98f, 0.76f + static_cast(elapsed * 0.02));
 int pctInt = juce::roundToInt(p * 100.0f);
 self->setProgressStatus("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", p);
 }
