@@ -44,7 +44,7 @@ namespace
         if (n.isEmpty())
             return {};
 
-        auto first = juce::String::charToString(juce::CharacterFunctions::toUpperCase(n));
+        auto first = n.substring(0, 1).toUpperCase();
         auto rest = n.substring(1).toLowerCase();
         rest = rest.replace("sharp", "#").replace("flat", "b");
 
@@ -290,8 +290,8 @@ namespace
                     double delta = (std::abs(denom) > 1e-12) ? 0.5 * (y0 - y2) / denom : 0.0;
                     double exactFreq = (double(b) + delta) * procRate / double(fftSize);
 
-if (exactFreq >= 40.0 && exactFreq <= 3500.0)
-{
+                    if (exactFreq >= 40.0 && exactFreq <= 3500.0)
+                    {
 double midi = 69.0 + 12.0 * std::log2(exactFreq / 440.0);
 double bin36f = std::fmod(midi * 3.0, 36.0);
 if (bin36f < 0.0) bin36f += 36.0;
@@ -755,7 +755,7 @@ runProcessDirect({ "curl.exe", "-fL", url, "-o", zipFile.getFullPathName() }, du
 runProcessDirect({ "tar", "-xf", zipFile.getFullPathName(), "-C", extractDir.getFullPathName() }, dummyOut);
 auto found = extractDir.findChildFiles(juce::File::findFiles, true, "ffmpeg.exe");
 if (found.size() > 0)
-found.copyFileTo(target);
+found.getFirst().copyFileTo(target);
 zipFile.deleteFile();
 extractDir.deleteRecursively();
 }
@@ -884,7 +884,7 @@ tempDir.deleteRecursively();
 updateState("Blad pobierania - sprawdz link", false, false);
 return;
 }
-auto tempWav = wavFiles;
+auto tempWav = wavFiles.getFirst();
 auto baseSanitizedTitle = tempWav.getFileNameWithoutExtension();
 AudioAnalysisResult dsp;
 if (bpm.isEmpty() || key.isEmpty())
