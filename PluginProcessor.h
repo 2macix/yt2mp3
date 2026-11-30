@@ -1,6 +1,7 @@
 #pragma once
 
-#include <JuceHeader.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
 #include <atomic>
 
 class YouTubeZapierdalaczAudioProcessor : public juce::AudioProcessor
@@ -40,7 +41,7 @@ public:
     void changeProgramName(int index, const juce::String& newName) override;
 
     void getStateInformation(juce::MemoryBlock& destData) override;
-    setStateInformation(const void* data, int sizeInBytes) override;
+    void setStateInformation(const void* data, int sizeInBytes) override;
 
     void startDownload(const juce::String& rawUrl);
     void analyzeLocalFile(const juce::File& file);
