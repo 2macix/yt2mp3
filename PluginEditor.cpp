@@ -9,6 +9,45 @@ namespace
         return ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".ogg";
     }
 
+    int noteNameToPitchClass(const juce::String& note)
+    {
+        auto n = note.trim();
+        if (n == "C") return 0;
+        if (n == "C#" || n == "Db") return 1;
+        if (n == "D") return 2;
+        if (n == "D#" || n == "Eb") return 3;
+        if (n == "E") return 4;
+        if (n == "F") return 5;
+        if (n == "F#" || n == "Gb") return 6;
+        if (n == "G") return 7;
+        if (n == "G#" || n == "Ab") return 8;
+        if (n == "A") return 9;
+        if (n == "A#" || n == "Bb") return 10;
+        if (n == "B") return 11;
+        return -1;
+    }
+
+    juce::String pitchClassToNoteName(int pc)
+    {
+        int idx = ((pc % 12) + 12) % 12;
+        switch (idx)
+        {
+            case 0:  return "C";
+            case 1:  return "C#";
+            case 2:  return "D";
+            case 3:  return "Eb";
+            case 4:  return "E";
+            case 5:  return "F";
+            case 6:  return "F#";
+            case 7:  return "G";
+            case 8:  return "Ab";
+            case 9:  return "A";
+            case 10: return "Bb";
+            case 11: return "B";
+            default: return "C";
+        }
+    }
+
     juce::String formatKeyForDisplay(const juce::String& rawKey)
     {
         auto k = rawKey.trim();
@@ -26,10 +65,23 @@ namespace
         if (k == "x")
             return k + suffix;
 
-        if (k.endsWithChar('m'))
-            return k.dropLastCharacters(1) + " minor" + suffix;
+        bool isMinor = k.endsWithChar('m');
+        auto rootStr = isMinor ? k.dropLastCharacters(1) : k;
+        int pc = noteNameToPitchClass(rootStr);
 
-        return k + " major" + suffix;
+        if (pc < 0)
+            return (isMinor ? (rootStr + " minor") : (rootStr + " major")) + suffix;
+
+        if (isMinor)
+        {
+            auto relMajor = pitchClassToNoteName(pc + 3);
+            return rootStr + " minor / " + relMajor + " major" + suffix;
+        }
+        else
+        {
+            auto relMinor = pitchClassToNoteName(pc + 9);
+            return relMinor + " minor / " + rootStr + " major" + suffix;
+        }
     }
 }
 
@@ -152,19 +204,22 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(juce::Colour(0xff262a3a));
     g.drawRoundedRectangle(metaCard, 10.0f, 1.0f);
 
+    float splitX = 185.0f;
     g.setColour(juce::Colour(0xff262a3a));
-    g.drawLine(static_cast<float>(getWidth()) * 0.5f, 130.0f,
-               static_cast<float>(getWidth()) * 0.5f, 180.0f, 1.0f);
+    g.drawLine(splitX, 130.0f, splitX, 180.0f, 1.0f);
 
     g.setColour(juce::Colour(0xff8b92a8));
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-    g.drawText("TEMPO", 36, 126, 180, 16, juce::Justification::centredLeft);
-    g.drawText("TONACJA", getWidth() / 2 + 18, 126, 180, 16, juce::Justification::centredLeft);
+    g.drawText("TEMPO", 36, 126, 135, 16, juce::Justification::centredLeft);
+    g.drawText("TONACJA", static_cast<int>(splitX) + 16, 126, 240, 16, juce::Justification::centredLeft);
 
     g.setColour(juce::Colours::white);
-    g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
-    g.drawText(cachedState.bpmText, 36, 148, 190, 28, juce::Justification::centredLeft);
-    g.drawText(formatKeyForDisplay(cachedState.keyText), getWidth() / 2 + 18, 148, 190, 28, juce::Justification::centredLeft);
+    g.setFont(juce::Font(juce::FontOptions(17.5f, juce::Font::bold)));
+    g.drawText(cachedState.bpmText, 36, 148, 138, 28, juce::Justification::centredLeft);
+
+    auto keyDisplay = formatKeyForDisplay(cachedState.keyText);
+    g.setFont(juce::Font(juce::FontOptions(keyDisplay.length() > 18 ? 14.5f : 16.5f, juce::Font::bold)));
+    g.drawText(keyDisplay, static_cast<int>(splitX) + 16, 148, getWidth() - static_cast<int>(splitX) - 42, 28, juce::Justification::centredLeft, true);
 
     auto dropRect = dragAreaBounds.toFloat();
     float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
@@ -200,52 +255,46 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
         g.setColour(juce::Colour(0xff6ee7b7));
         g.setFont(juce::Font(juce::FontOptions(11.5f)));
         g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
-                   dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
-                   juce::Justification::centred);
-    }
-    else
-    {
-        g.setColour(juce::Colour(0xff161822));
-        g.fillRoundedRectangle(dropRect, 10.0f);
-        g.setColour(juce::Colour(0xff262a3a));
-        g.drawRoundedRectangle(dropRect, 10.0f, 1.0f);
-
-        g.setColour(juce::Colour(0xff9ca3af));
-        g.setFont(juce::Font(juce::FontOptions(13.0f)));
-        g.drawText(cachedState.statusText, dragAreaBounds.reduced(12, 0), juce::Justification::centred);
-    }
-
-    g.setColour(juce::Colour(0xff4b5563));
-    g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
-    g.drawText(juce::String::fromUTF8("FFsociety\xC2\xAE"), 20, getHeight() - 22, getWidth() - 40, 16, juce::Justification::centredRight);
+dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
+juce::Justification::centred);
 }
-
+else
+{
+g.setColour(juce::Colour(0xff161822));
+g.fillRoundedRectangle(dropRect, 10.0f);
+g.setColour(juce::Colour(0xff262a3a));
+g.drawRoundedRectangle(dropRect, 10.0f, 1.0f);
+g.setColour(juce::Colour(0xff9ca3af));
+g.setFont(juce::Font(juce::FontOptions(13.0f)));
+g.drawText(cachedState.statusText, dragAreaBounds.reduced(12, 0), juce::Justification::centred);
+}
+g.setColour(juce::Colour(0xff4b5563));
+g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+g.drawText(juce::String::fromUTF8("FFsociety\xC2\xAE"), 20, getHeight() - 22, getWidth() - 40, 16, juce::Justification::centredRight);
+}
 void YouTubeZapierdalaczAudioProcessorEditor::resized()
 {
-    urlInput.setBounds(20, 66, getWidth() - 138, 38);
-    downloadButton.setBounds(getWidth() - 108, 66, 88, 38);
-    dragAreaBounds = juce::Rectangle<int>(20, 206, getWidth() - 40, 74);
+urlInput.setBounds(20, 66, getWidth() - 138, 38);
+downloadButton.setBounds(getWidth() - 108, 66, 88, 38);
+dragAreaBounds = juce::Rectangle(20, 206, getWidth() - 40, 74);
 }
-
 void YouTubeZapierdalaczAudioProcessorEditor::mouseDown(const juce::MouseEvent&)
 {
-    dragStartedInGesture = false;
+dragStartedInGesture = false;
 }
-
 void YouTubeZapierdalaczAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
 {
-    if (dragStartedInGesture)
-        return;
-
-    if (cachedState.isReady && cachedState.readyFile.existsAsFile()
-        && dragAreaBounds.contains(event.getMouseDownPosition())
-        && event.getDistanceFromDragStart() > 4)
-    {
-        dragStartedInGesture = true;
-        juce::StringArray files;
-        files.add(cachedState.readyFile.getFullPathName());
-        performExternalDragDropOfFiles(files, false);
-    }
+if (dragStartedInGesture)
+return;
+if (cachedState.isReady && cachedState.readyFile.existsAsFile()
+&& dragAreaBounds.contains(event.getMouseDownPosition())
+&& event.getDistanceFromDragStart() > 4)
+{
+dragStartedInGesture = true;
+juce::StringArray files;
+files.add(cachedState.readyFile.getFullPathName());
+performExternalDragDropOfFiles(files, false);
+}
 }
 void YouTubeZapierdalaczAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
 {
