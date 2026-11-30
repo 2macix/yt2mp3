@@ -336,7 +336,7 @@ script << "import os, sys, tempfile, traceback\n"
 << "        c_min = float(np.corrcoef(chroma_mean, np.roll(min_p, i)).item(1))\n"
 << "        if c_min > best_corr:\n"
 << "            best_corr, best_key = c_min, note + 'm'\n"
-<< "    out_txt = f'BPM={round(bpm_val)}\nKEY={best_key}\n'\n"
+<< "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
 << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
 << "except Exception:\n"
 << "    open(res_path, 'w', encoding='utf-8').write(traceback.format_exc())\n";
