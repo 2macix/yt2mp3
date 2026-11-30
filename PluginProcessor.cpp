@@ -3,7 +3,7 @@
 #include <regex>
 
 #if JUCE_WINDOWS
-#include <windows.h>
+ #include <windows.h>
 #endif
 
 namespace
@@ -32,20 +32,28 @@ namespace
             juce::juce_wchar c = name[i];
             if (c < 32)
                 continue;
-            if (c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' ||
-                c == '"' || c == '<' || c == '>' || c == '|')
+
+            if (c == '\\' || c == '/' || c == ':' || c == '*' ||
+                c == '?'  || c == '"' || c == '<' || c == '>' || c == '|')
+            {
+                out += '_';
+            }
+            else if (c == 0x201C || c == 0x201D || c == 0x201E || c == 0x00AB || c == 0x00BB)
             {
                 out += '_';
             }
             else
             {
-                out += c;
+                out += juce::String::charToString(c);
             }
         }
 
         out = out.trim();
         while (out.endsWithChar('.'))
             out = out.dropLastCharacters(1).trim();
+
+        if (out.length() > 140)
+            out = out.substring(0, 140).trim();
 
         if (out.isEmpty())
             out = "YouTube_Audio";
@@ -175,51 +183,7 @@ namespace
         return {};
     }
 
-    juce::String extractJsonStringField(const juce::String& json, const juce::String& fieldName)
-    {
-        auto needle = "\"" + fieldName + "\"";
-        int idx = json.indexOf(needle);
-        if (idx < 0)
-            return {};
-
-        idx = json.indexOf(idx + needle.length(), ":");
-        if (idx < 0)
-            return {};
-
-        idx = json.indexOf(idx + 1, "\"");
-        if (idx < 0)
-            return {};
-
-        juce::String result;
-        bool escaped = false;
-        for (int i = idx + 1; i < json.length(); ++i)
-        {
-            juce::juce_wchar ch = json[i];
-            if (escaped)
-            {
-                if (ch == 'n') result += '\n';
-                else if (ch == 'r') result += '\r';
-                else if (ch == 't') result += '\t';
-                else result += ch;
-                escaped = false;
-            }
-            else if (ch == '\\')
-            {
-                escaped = true;
-            }
-            else if (ch == '"')
-            {
-                break;
-            }
-            else
-            {
-                result += ch;
-            }
-        }
-        return result;
-    }
-
-    bool runDirectProcess(const juce::StringArray& args, juce::String* combinedOutput = nullptr)
+    bool runProcessDirect(const juce::StringArray& args, juce::String* combinedOutput = nullptr)
     {
         juce::ChildProcess proc;
         if (!proc.start(args, 0))
@@ -231,24 +195,6 @@ namespace
             *combinedOutput = output;
 
         return proc.getExitCode() == 0;
-    }
-
-    juce::String captureShellOutput(const juce::String& cmd)
-    {
-        juce::ChildProcess proc;
-       #if JUCE_WINDOWS
-        juce::StringArray args { "cmd.exe", "/c", cmd };
-       #else
-        juce::StringArray args { "/bin/sh", "-c", cmd };
-       #endif
-        if (!proc.start(args, 0))
-            return {};
-
-        auto out = proc.readAllProcessOutput().trim();
-        proc.waitForProcessToFinish(10000);
-        if (proc.getExitCode() == 0)
-            return out;
-        return {};
     }
 
     juce::File findExecutableInSystemOrBin(const juce::File& binDir, const juce::String& baseName)
@@ -264,12 +210,8 @@ namespace
         if (reaperBinFile.existsAsFile())
             return reaperBinFile;
 
-        auto oldBinFile = appData.getChildFile("YouTubeToTrack").getChildFile("bin").getChildFile(exeName);
-        if (oldBinFile.existsAsFile())
-            return oldBinFile;
-
-        auto whereOut = captureShellOutput("where " + exeName + " 2>nul");
-        if (whereOut.isNotEmpty())
+        juce::String whereOut;
+        if (runProcessDirect({ "where.exe", exeName }, &whereOut) && whereOut.isNotEmpty())
         {
             auto lines = juce::StringArray::fromLines(whereOut);
             for (const auto& line : lines)
@@ -303,8 +245,8 @@ namespace
         if (reaperBinFile.existsAsFile())
             return reaperBinFile;
 
-        auto whichOut = captureShellOutput("PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.deno/bin\" which " + baseName + " 2>/dev/null");
-        if (whichOut.isNotEmpty())
+        juce::String whichOut;
+        if (runProcessDirect({ "/bin/sh", "-c", "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.deno/bin\" which " + baseName }, &whichOut) && whichOut.isNotEmpty())
         {
             juce::File f(whichOut.trim());
             if (f.existsAsFile())
@@ -384,23 +326,26 @@ juce::File YouTubeZapierdalaczAudioProcessor::getOutputDirectory() const
    #if JUCE_WINDOWS
     HKEY hKey = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER,
-                        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
-                        0, KEY_READ, &hKey) == ERROR_SUCCESS)
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+                      0, KEY_READ, &hKey) == ERROR_SUCCESS)
     {
-        wchar_t rawBuf[1024] = { 0 };
+        wchar_t rawBuf[2048] = { 0 };
         DWORD bufSize = sizeof(rawBuf);
         DWORD type = 0;
-        if (RegQueryValueExW(hKey, L"{374DE290-123F-4565-9164-39C4925E467B}", nullptr, &type,
-                             reinterpret_cast<LPBYTE>(rawBuf), &bufSize) == ERROR_SUCCESS)
+        if (RegQueryValueExW(hKey, L"{374DE290-123F-4565-9164-39C4925E467B}",
+                             nullptr, &type, reinterpret_cast<LPBYTE>(rawBuf), &bufSize) == ERROR_SUCCESS)
         {
-            wchar_t expandedBuf[1024] = { 0 };
-            ExpandEnvironmentStringsW(rawBuf, expandedBuf, 1024);
             RegCloseKey(hKey);
-            juce::File regDownloads(juce::String(expandedBuf).trim());
-            if (regDownloads.getFullPathName().isNotEmpty())
-                return regDownloads;
+            wchar_t expandedBuf[2048] = { 0 };
+            ExpandEnvironmentStringsW(rawBuf, expandedBuf, 2048);
+            juce::File customDownloads(juce::String(expandedBuf).trim());
+            if (customDownloads.isDirectory())
+                return customDownloads;
         }
-        RegCloseKey(hKey);
+        else
+        {
+            RegCloseKey(hKey);
+        }
     }
    #endif
 
@@ -439,7 +384,7 @@ void YouTubeZapierdalaczAudioProcessor::startDownload(const juce::String& rawUrl
 
     {
         const juce::ScopedLock sl(stateLock);
-        currentState.statusText = "Przygotowywanie pobierania...";
+        currentState.statusText = "Pobieranie...";
         currentState.isBusy = true;
         currentState.isReady = false;
         currentState.bpmText = "-";
@@ -474,7 +419,7 @@ void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
     if (!ytdlp.existsAsFile())
     {
         auto target = binDir.getChildFile("yt-dlp.exe");
-        runDirectProcess({ "curl.exe", "-fL", "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", "-o", target.getFullPathName() });
+        runProcessDirect({ "curl.exe", "-fL", "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe", "-o", target.getFullPathName() });
     }
 
     if (!ffmpeg.existsAsFile())
@@ -483,11 +428,13 @@ void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
         auto zipFile = binDir.getChildFile("ffmpeg.zip");
         auto extractDir = binDir.getChildFile("ff_tmp");
         extractDir.createDirectory();
-        runDirectProcess({ "curl.exe", "-fL", "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip", "-o", zipFile.getFullPathName() });
-        runDirectProcess({ "tar", "-xf", zipFile.getFullPathName(), "-C", extractDir.getFullPathName() });
-        auto found = extractDir.findChildFiles(juce::File::findFiles, true, "ffmpeg.exe");
-        if (found.size() > 0)
-            found[0].copyFileTo(target);
+        if (runProcessDirect({ "curl.exe", "-fL", "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip", "-o", zipFile.getFullPathName() }))
+        {
+            runProcessDirect({ "tar.exe", "-xf", zipFile.getFullPathName(), "-C", extractDir.getFullPathName() });
+            auto found = extractDir.findChildFiles(juce::File::findFiles, true, "ffmpeg.exe");
+            if (found.size() > 0)
+                found[0].copyFileTo(target);
+        }
         zipFile.deleteFile();
         extractDir.deleteRecursively();
     }
@@ -495,22 +442,22 @@ void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
     if (!deno.existsAsFile())
     {
         auto zipFile = binDir.getChildFile("deno.zip");
-        runDirectProcess({ "curl.exe", "-fL", "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip", "-o", zipFile.getFullPathName() });
-        runDirectProcess({ "tar", "-xf", zipFile.getFullPathName(), "-C", binPath });
+        if (runProcessDirect({ "curl.exe", "-fL", "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip", "-o", zipFile.getFullPathName() }))
+            runProcessDirect({ "tar.exe", "-xf", zipFile.getFullPathName(), "-C", binPath });
         zipFile.deleteFile();
     }
    #else
     if (!ytdlp.existsAsFile())
     {
         auto target = binDir.getChildFile("yt-dlp");
-        runDirectProcess({ "/bin/sh", "-c", "curl -fL 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos' -o '" + target.getFullPathName() + "' && chmod +x '" + target.getFullPathName() + "'" });
+        runProcessDirect({ "/bin/sh", "-c", "curl -fL 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos' -o '" + target.getFullPathName() + "' && chmod +x '" + target.getFullPathName() + "'" });
     }
 
     if (!ffmpeg.existsAsFile())
     {
         auto target = binDir.getChildFile("ffmpeg");
         auto zipFile = binDir.getChildFile("ffmpeg.zip");
-        runDirectProcess({ "/bin/sh", "-c", "curl -fL 'https://evermeet.cx/ffmpeg/getrelease/zip' -o '" + zipFile.getFullPathName() + "' && unzip -o '" + zipFile.getFullPathName() + "' -d '" + binPath + "' && chmod +x '" + target.getFullPathName() + "'" });
+        runProcessDirect({ "/bin/sh", "-c", "curl -fL 'https://evermeet.cx/ffmpeg/getrelease/zip' -o '" + zipFile.getFullPathName() + "' && unzip -o '" + zipFile.getFullPathName() + "' -d '" + binPath + "' && chmod +x '" + target.getFullPathName() + "'" });
         zipFile.deleteFile();
     }
 
@@ -518,7 +465,7 @@ void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
     {
         auto target = binDir.getChildFile("deno");
         auto zipFile = binDir.getChildFile("deno.zip");
-        runDirectProcess({ "/bin/sh", "-c", "uname -m | grep -q arm64 && URL='https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip' || URL='https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip'; curl -fL \"$URL\" -o '" + zipFile.getFullPathName() + "' && unzip -o '" + zipFile.getFullPathName() + "' -d '" + binPath + "' && chmod +x '" + target.getFullPathName() + "'" });
+        runProcessDirect({ "/bin/sh", "-c", "uname -m | grep -q arm64 && URL='https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip' || URL='https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip'; curl -fL \"$URL\" -o '" + zipFile.getFullPathName() + "' && unzip -o '" + zipFile.getFullPathName() + "' -d '" + binPath + "' && chmod +x '" + target.getFullPathName() + "'" });
         zipFile.deleteFile();
     }
    #endif
@@ -556,13 +503,16 @@ void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& u
 
     updateState("Pobieranie...", true, false);
 
-    auto outTemplate = tempDir.getChildFile("raw_audio.%(ext)s").getFullPathName();
+    auto outTemplate = tempDir.getChildFile("%(title)s.%(ext)s").getFullPathName();
     juce::StringArray args;
     args.add(ytdlp.getFullPathName());
     args.add("--no-playlist");
     args.add("--no-part");
     args.add("--force-overwrites");
+    args.add("--windows-filenames");
     args.add("--write-info-json");
+    args.add("--extractor-args");
+    args.add("youtube:player_client=web,default");
 
     if (ffmpeg.existsAsFile())
     {
@@ -585,53 +535,47 @@ void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& u
     args.add(outTemplate);
     args.add(url);
 
-    juce::String ytdlpLog;
-    bool ok = runDirectProcess(args, &ytdlpLog);
+    juce::String procOutput;
+    bool ok = runProcessDirect(args, &procOutput);
     auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 
     if (!ok || wavFiles.isEmpty())
     {
         auto logFile = binDir.getParentDirectory().getChildFile("last_error.log");
-        logFile.replaceWithText(ytdlpLog);
+        logFile.replaceWithText(procOutput);
 
         juce::String errMsg = "Blad pobierania - sprawdz link";
-        auto lines = juce::StringArray::fromLines(ytdlpLog);
+        auto lines = juce::StringArray::fromLines(procOutput);
         for (int i = lines.size() - 1; i >= 0; --i)
         {
             auto line = lines[i].trim();
-            if (line.containsIgnoreCase("ERROR:"))
+            if (line.startsWithIgnoreCase("ERROR:"))
             {
-                errMsg = line.fromFirstOccurrenceOf("ERROR:", false, true).trim();
-                if (errMsg.length() > 48)
-                    errMsg = errMsg.substring(0, 48) + "...";
+                errMsg = line.substring(0, 64);
                 break;
             }
         }
 
         tempDir.deleteRecursively();
-        updateState("Blad: " + errMsg, false, false);
+        updateState(errMsg, false, false);
         return;
     }
 
     auto downloadedWav = wavFiles[0];
-    juce::String titleText;
+    juce::String titleText = downloadedWav.getFileNameWithoutExtension();
     juce::String descText;
 
     auto jsonFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.info.json");
     if (jsonFiles.size() > 0)
     {
-        auto rawJson = jsonFiles[0].loadFileAsString();
-        auto parsedTitle = extractJsonStringField(rawJson, "title");
-        if (parsedTitle.isNotEmpty())
-            titleText = parsedTitle;
-        descText = extractJsonStringField(rawJson, "description");
-    }
-
-    if (titleText.isEmpty())
-    {
-        auto fallbackName = downloadedWav.getFileNameWithoutExtension();
-        if (fallbackName != "raw_audio" && fallbackName.isNotEmpty())
-            titleText = fallbackName;
+        auto parsed = juce::JSON::parse(jsonFiles[0]);
+        if (auto* obj = parsed.getDynamicObject())
+        {
+            auto jsonTitle = obj->getProperty("title").toString().trim();
+            if (jsonTitle.isNotEmpty())
+                titleText = jsonTitle;
+            descText = obj->getProperty("description").toString();
+        }
     }
 
     auto bpm = extractBpm(titleText, descText);
@@ -658,17 +602,16 @@ void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& u
     if (finalFile.existsAsFile())
         finalFile.deleteFile();
 
-    bool saved = downloadedWav.copyFileTo(finalFile);
-    if (!saved || !finalFile.existsAsFile())
+    bool copied = downloadedWav.copyFileTo(finalFile);
+    if (!copied || !finalFile.existsAsFile())
     {
-        auto safeFallback = outDir.getChildFile("YouTube_Zapierdalacz_" + juce::String(juce::Time::currentTimeMillis()) + ".wav");
-        if (downloadedWav.copyFileTo(safeFallback) && safeFallback.existsAsFile())
-            finalFile = safeFallback;
+        finalFile = outDir.getChildFile("YouTube_Zapierdalacz_" + juce::String(juce::Time::currentTimeMillis()) + ".wav");
+        copied = downloadedWav.copyFileTo(finalFile);
     }
 
     tempDir.deleteRecursively();
 
-    if (!finalFile.existsAsFile())
+    if (!copied || !finalFile.existsAsFile())
     {
         updateState("Blad zapisu pliku WAV na dysku", false, false);
         return;
