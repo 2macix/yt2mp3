@@ -289,50 +289,57 @@ namespace
 
     bool isAnalyzerEnvReady(const juce::File& binDir)
     {
-        auto pyExe = getAnalyzerPythonExecutable(binDir);
-        if (!pyExe.existsAsFile())
-            return false;
-
-        juce::String out;
+auto pyExe = getAnalyzerPythonExecutable(binDir);
+if (!pyExe.existsAsFile())
+return false;
+juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
 }
-void writeAudioAnalyzerScript(const juce::File& scriptFile)
+void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
 {
 juce::String script;
-script << "import os, sys, tempfile\n"
+script << "import os, sys, tempfile, traceback\n"
 << "os.environ['NUMBA_CACHE_DIR'] = tempfile.gettempdir()\n"
 << "os.environ['MPLCONFIGDIR'] = tempfile.gettempdir()\n"
-<< "import numpy as np, soundfile as sf, librosa\n"
-<< "path = sys.argv.pop()\n"
-<< "y, sr = sf.read(path, always_2d=True)\n"
-<< "y = np.mean(y, axis=1, dtype=np.float32)\n"
-<< "if sr != 22050:\n"
-<< "    y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
-<< "    sr = 22050\n"
-<< "onset_env = librosa.onset.onset_strength(y=y, sr=sr)\n"
-<< "tempo = librosa.feature.tempo(onset_envelope=onset_env, sr=sr)\n"
-<< "bpm_val = float(np.asarray(tempo).item(0))\n"
-<< "while bpm_val > 0 and bpm_val < 100.0:\n"
-<< "    bpm_val *= 2.0\n"
-<< "while bpm_val > 220.0:\n"
-<< "    bpm_val *= 0.5\n"
-<< "y_harm = librosa.effects.harmonic(y, margin=3.0)\n"
-<< "tuning = librosa.estimate_tuning(y=y_harm, sr=sr)\n"
-<< "chroma = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, bins_per_octave=36)\n"
-<< "chroma_mean = np.mean(chroma, axis=1)\n"
-<< "maj = np.array((6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88))\n"
-<< "min_p = np.array((6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17))\n"
-<< "notes = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')\n"
-<< "best_corr, best_key = -9.0, ''\n"
-<< "for i, note in enumerate(notes):\n"
-<< "    c_maj = float(np.corrcoef(chroma_mean, np.roll(maj, i)).item(1))\n"
-<< "    if c_maj > best_corr:\n"
-<< "        best_corr, best_key = c_maj, note\n"
-<< "    c_min = float(np.corrcoef(chroma_mean, np.roll(min_p, i)).item(1))\n"
-<< "    if c_min > best_corr:\n"
-<< "        best_corr, best_key = c_min, note + 'm'\n"
-<< "print(f'BPM={round(bpm_val)}')\n"
-<< "print(f'KEY={best_key}')\n";
+<< "res_path = r'" << resultFile.getFullPathName() << "'\n"
+<< "try:\n"
+<< "    import numpy as np, soundfile as sf, librosa\n"
+<< "    path = open(r'" << scriptFile.getSiblingFile("target_audio.txt").getFullPathName() << "', 'r', encoding='utf-8').read().strip()\n"
+<< "    info = sf.info(path)\n"
+<< "    sr = info.samplerate\n"
+<< "    max_frames = int(sr * 60)\n"
+<< "    start_frame = max(0, (info.frames - max_frames) // 4)\n"
+<< "    y, sr = sf.read(path, start=start_frame, frames=max_frames, always_2d=True)\n"
+<< "    y = np.mean(y, axis=1, dtype=np.float32)\n"
+<< "    if sr != 22050:\n"
+<< "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
+<< "        sr = 22050\n"
+<< "    onset_env = librosa.onset.onset_strength(y=y, sr=sr)\n"
+<< "    tempo = librosa.feature.tempo(onset_envelope=onset_env, sr=sr)\n"
+<< "    bpm_val = float(np.asarray(tempo).item(0))\n"
+<< "    while bpm_val > 0 and bpm_val < 100.0:\n"
+<< "        bpm_val *= 2.0\n"
+<< "    while bpm_val > 220.0:\n"
+<< "        bpm_val *= 0.5\n"
+<< "    y_harm = librosa.effects.harmonic(y, margin=3.0)\n"
+<< "    tuning = librosa.estimate_tuning(y=y_harm, sr=sr)\n"
+<< "    chroma = librosa.feature.chroma_cqt(y=y_harm, sr=sr, tuning=tuning, bins_per_octave=36)\n"
+<< "    chroma_mean = np.mean(chroma, axis=1)\n"
+<< "    maj = np.array((6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88))\n"
+<< "    min_p = np.array((6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17))\n"
+<< "    notes = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')\n"
+<< "    best_corr, best_key = -9.0, ''\n"
+<< "    for i, note in enumerate(notes):\n"
+<< "        c_maj = float(np.corrcoef(chroma_mean, np.roll(maj, i)).item(1))\n"
+<< "        if c_maj > best_corr:\n"
+<< "            best_corr, best_key = c_maj, note\n"
+<< "        c_min = float(np.corrcoef(chroma_mean, np.roll(min_p, i)).item(1))\n"
+<< "        if c_min > best_corr:\n"
+<< "            best_corr, best_key = c_min, note + 'm'\n"
+<< "    out_txt = f'BPM={round(bpm_val)}\nKEY={best_key}\n'\n"
+<< "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
+<< "except Exception:\n"
+<< "    open(res_path, 'w', encoding='utf-8').write(traceback.format_exc())\n";
 scriptFile.replaceWithText(script);
 }
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
@@ -343,15 +350,19 @@ if (!audioFile.existsAsFile())
 return res;
 auto pyExe = getAnalyzerPythonExecutable(binDir);
 auto scriptFile = binDir.getChildFile("analyze_audio.py");
-writeAudioAnalyzerScript(scriptFile);
+auto resultFile = binDir.getChildFile("analysis_result.txt");
+auto targetTxtFile = binDir.getChildFile("target_audio.txt");
+resultFile.deleteFile();
+targetTxtFile.replaceWithText(audioFile.getFullPathName());
+writeAudioAnalyzerScript(scriptFile, resultFile);
 if (!pyExe.existsAsFile())
 return res;
 juce::String out;
-int code = runProcessWithLiveTimer({ pyExe.getFullPathName(), scriptFile.getFullPathName(), audioFile.getFullPathName() }, out, onTick);
-binDir.getChildFile("analyze_log.txt").replaceWithText("Exit: " + juce::String(code) + "\n" + out);
-if (code != 0 || out.isEmpty())
+runProcessWithLiveTimer({ pyExe.getFullPathName(), scriptFile.getFullPathName() }, out, onTick);
+if (!resultFile.existsAsFile())
 return res;
-auto lines = juce::StringArray::fromLines(out);
+auto resText = resultFile.loadFileAsString();
+auto lines = juce::StringArray::fromLines(resText);
 for (const auto& line : lines)
 {
 auto trimmed = line.trim();
@@ -578,7 +589,7 @@ auto uv = findExecutableInSystemOrBin(binDir, "uv");
 auto essPy = getAnalyzerPythonExecutable(binDir);
 if (ytdlp.existsAsFile() && ffmpeg.existsAsFile() && deno.existsAsFile() && isAnalyzerEnvReady(binDir))
 {
-writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"));
+writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"), binDir.getChildFile("analysis_result.txt"));
 updateState("Gotowy - wklej link lub upusc plik audio", false, false);
 return;
 }
@@ -684,7 +695,7 @@ installLog << "Pip out: " << pipOut << "\n\n";
 }
 if (installLog.isNotEmpty())
 binDir.getChildFile("install_log.txt").replaceWithText(installLog);
-writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"));
+writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"), binDir.getChildFile("analysis_result.txt"));
 updateState("Gotowy - wklej link lub upusc plik audio", false, false);
 }
 void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& url)
