@@ -147,15 +147,15 @@ namespace
         const double startSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
         float lastPct = -1.0f;
         std::regex pctRegex("\\[download\\]\\s+(\\d+(?:\\.\\d+)?)%");
+        juce::HeapBlock<char> buf(512, true);
 
         while (proc.isRunning())
         {
-            char buf[512];
-            int bytesRead = proc.readProcessOutput(buf, sizeof(buf) - 1);
+            int bytesRead = proc.readProcessOutput(buf.get(), 511);
             if (bytesRead > 0)
             {
-                buf[bytesRead] = '\0';
-                juce::String chunk(buf);
+                buf.get()[bytesRead] = '\0';
+                juce::String chunk(buf.get());
                 outputOut << chunk;
 
                 std::string s = chunk.toStdString();
@@ -607,14 +607,14 @@ const double jobStartSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
 auto binDir = getBinDirectory();
 if (!isAnalyzerEnvReady(binDir) && !gInstallAttemptedInSession)
 ensureToolsInstalled();
-auto tickLocalAnalysis = [this, jobStartSec](double, float stagePct)
+auto tickLocalAnalysis = std::bind([](YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float stagePct)
 {
-double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
+double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
 float p = stagePct >= 0.0f ? stagePct : juce::jmin(0.92f, static_cast(elapsed / 4.0));
 int pctInt = juce::roundToInt(p * 100.0f);
-updateState("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)",
+self->updateState("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)",
 true, false, p);
-};
+}, this, jobStartSec, std::placeholders::_1, std::placeholders::_2);
 auto name = file.getFileNameWithoutExtension();
 auto textBpm = extractBpmFromText(name, {});
 auto textDetune = extractDetuneFromText(name, {});
@@ -781,27 +781,27 @@ return;
 auto jobId = "ytz_" + juce::String(juce::Time::currentTimeMillis());
 auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(jobId);
 tempDir.createDirectory();
-auto tickMeta = [this, jobStartSec](double, float)
+auto tickMeta = std::bind([](YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float)
 {
-double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
+double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
 float p = juce::jmin(0.10f, static_cast(elapsed * 0.03));
 int pctInt = juce::roundToInt(p * 100.0f);
-updateState("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
-};
-auto tickDownload = [this, jobStartSec](double, float dlPct)
+self->updateState("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
+}, this, jobStartSec, std::placeholders::_1, std::placeholders::_2);
+auto tickDownload = std::bind([](YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float dlPct)
 {
-double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
+double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
 float p = dlPct >= 0.0f ? (0.10f + 0.65f * dlPct) : juce::jmin(0.70f, 0.10f + static_cast(elapsed * 0.06));
 int pctInt = juce::roundToInt(p * 100.0f);
-updateState("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
-};
-auto tickAnalysis = [this, jobStartSec](double, float stgPct)
+self->updateState("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
+}, this, jobStartSec, std::placeholders::_1, std::placeholders::_2);
+auto tickAnalysis = std::bind([](YouTubeZapierdalaczAudioProcessor* self, double startSec, double, float stgPct)
 {
-double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
+double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
 float p = stgPct >= 0.0f ? (0.75f + 0.25f * stgPct) : juce::jmin(0.98f, 0.76f + static_cast(elapsed * 0.02));
 int pctInt = juce::roundToInt(p * 100.0f);
-updateState("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
-};
+self->updateState("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
+}, this, jobStartSec, std::placeholders::_1, std::placeholders::_2);
 tickMeta(0.0, 0.0f);
 auto titleFile = tempDir.getChildFile("title.txt");
 auto descFile = tempDir.getChildFile("desc.txt");
