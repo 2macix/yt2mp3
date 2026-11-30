@@ -266,7 +266,22 @@ g.setColour(juce::Colour(0xff262a3a));
 g.drawRoundedRectangle(dropRect, 10.0f, 1.0f);
 g.setColour(juce::Colour(0xff9ca3af));
 g.setFont(juce::Font(juce::FontOptions(13.0f)));
-g.drawText(cachedState.statusText, dragAreaBounds.reduced(12, 0), juce::Justification::centred);
+auto textBounds = cachedState.isBusy ? dragAreaBounds.reduced(12, 0).withTrimmedBottom(14)
+: dragAreaBounds.reduced(12, 0);
+g.drawText(cachedState.statusText, textBounds, juce::Justification::centred);
+if (cachedState.isBusy)
+{
+float p = juce::jlimit(0.02f, 1.0f, cachedState.progress);
+auto barBg = juce::Rectangle(dropRect.getX() + 18.0f,
+dropRect.getBottom() - 16.0f,
+dropRect.getWidth() - 36.0f,
+6.0f);
+g.setColour(juce::Colour(0xff25293a));
+g.fillRoundedRectangle(barBg, 3.0f);
+auto barFill = barBg.withWidth(barBg.getWidth() * p);
+g.setColour(p >= 0.75f ? juce::Colour(0xff10b981) : juce::Colour(0xff7c5cff));
+g.fillRoundedRectangle(barFill, 3.0f);
+}
 }
 g.setColour(juce::Colour(0xff4b5563));
 g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
