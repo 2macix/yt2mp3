@@ -9,9 +9,7 @@
 #include "PluginEditor.h"
 #include <regex>
 #include <cmath>
-#include <array>
 #include <vector>
-#include <algorithm>
 
 namespace
 {
@@ -19,7 +17,6 @@ namespace
     {
         int bpm { 0 };
         juce::String key;
-        int tuningCents { 0 };
     };
 
     juce::String cleanUrl(const juce::String& raw)
@@ -160,397 +157,187 @@ namespace
         return {};
     }
 
-    AudioAnalysisResult analyzeAudioFileDSP(const juce::File& file)
+    int runProcessWithLiveTimer(const juce::StringArray& args, juce::String& outputOut,
+                                std::function<void(double)> onTick)
     {
-        AudioAnalysisResult result;
-        if (!file.existsAsFile())
-            return result;
+        juce::ChildProcess proc;
+        if (!proc.start(args, 0))
+            return -1;
 
-        juce::AudioFormatManager formatManager;
-        formatManager.registerBasicFormats();
-
-        std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
-        if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
-            return result;
-
-        const double srcRate = reader->sampleRate;
-        const juce::int64 maxSamplesToRead = (juce::int64) std::min(double(reader->lengthInSamples), srcRate * 150.0);
-        const juce::int64 startSample = reader->lengthInSamples > maxSamplesToRead
-            ? (reader->lengthInSamples - maxSamplesToRead) / 4
-            : 0;
-
-        const int blockSize = 65536;
-        juce::AudioSampleBuffer readBuf((int) reader->numChannels, blockSize);
-
-        const int decim = std::max(1, (int) std::round(srcRate / 11025.0));
-        const double procRate = srcRate / double(decim);
-
-        std::vector<float> mono;
-        mono.reserve(size_t(maxSamplesToRead / decim) + 1024);
-
-        juce::int64 pos = startSample;
-        juce::int64 remaining = maxSamplesToRead;
-        double acc = 0.0;
-        int accCount = 0;
-
-        while (remaining > 0)
+        const double startSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        while (proc.isRunning())
         {
-            int toRead = (int) std::min(juce::int64(blockSize), remaining);
-            if (!reader->read(&readBuf, 0, toRead, pos, true, true))
-                break;
-
-            int numCh = readBuf.getNumChannels();
-            for (int i = 0; i < toRead; ++i)
-            {
-                float s = 0.0f;
-                for (int ch = 0; ch < numCh; ++ch)
-                    s += readBuf.getSample(ch, i);
-                s /= float(std::max(1, numCh));
-
-                acc += double(s);
-                ++accCount;
-                if (accCount >= decim)
-                {
-                    mono.push_back(float(acc / double(accCount)));
-                    acc = 0.0;
-                    accCount = 0;
-                }
-            }
-
-            pos += toRead;
-            remaining -= toRead;
+            double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
+            if (onTick)
+                onTick(elapsed);
+            juce::Thread::sleep(100);
         }
 
-        if (mono.size() < size_t(procRate * 3.0))
-            return result;
+        outputOut = proc.readAllProcessOutput();
+        proc.waitForProcessToFinish(5000);
+        return (int) proc.getExitCode();
+    }
 
-        constexpr int fftOrder = 13;
-        constexpr int fftSize = 1 << fftOrder;
-        constexpr int hopSize = 512;
+    int runProcessDirect(const juce::StringArray& args, juce::String& outputOut)
+    {
+        return runProcessWithLiveTimer(args, outputOut, nullptr);
+    }
 
-        juce::dsp::FFT fft(fftOrder);
-        std::vector<float> window(fftSize);
-        for (int i = 0; i < fftSize; ++i)
-            window[size_t(i)] = 0.5f * (1.0f - std::cos(2.0f * juce::MathConstants<float>::pi * float(i) / float(fftSize - 1)));
+    juce::String captureShellOutput(const juce::String& cmd)
+    {
+        juce::ChildProcess proc;
+       #if JUCE_WINDOWS
+        juce::StringArray args { "cmd.exe", "/c", cmd };
+       #else
+        juce::StringArray args { "/bin/sh", "-c", cmd };
+       #endif
+        if (!proc.start(args, 0))
+            return {};
 
-        std::vector<float> fftData(fftSize * 2, 0.0f);
-        std::vector<float> prevMag(fftSize / 2, 0.0f);
-        std::vector<double> onsetEnv;
-        onsetEnv.reserve(mono.size() / hopSize + 16);
+        auto out = proc.readAllProcessOutput().trim();
+        proc.waitForProcessToFinish(10000);
+        if (proc.getExitCode() == 0)
+            return out;
+        return {};
+    }
 
-        std::array<double, 36> hpcp36 {};
-        std::array<double, 12> bassChroma {};
+    juce::File findExecutableInSystemOrBin(const juce::File& binDir, const juce::String& baseName)
+    {
+       #if JUCE_WINDOWS
+        auto exeName = baseName + ".exe";
+        auto localFile = binDir.getChildFile(exeName);
+        if (localFile.existsAsFile())
+            return localFile;
 
-        const int minBin = std::max(1, (int) std::floor(35.0 * fftSize / procRate));
-        const int maxBin = std::min(fftSize / 2 - 1, (int) std::ceil(4200.0 * fftSize / procRate));
+        auto appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+        auto reaperBinFile = appData.getChildFile("REAPER").getChildFile("YoutubeToReaper").getChildFile("bin").getChildFile(exeName);
+        if (reaperBinFile.existsAsFile())
+            return reaperBinFile;
 
-        for (size_t offset = 0; offset + fftSize <= mono.size(); offset += hopSize)
+        auto whereOut = captureShellOutput("where " + exeName + " 2>nul");
+        if (whereOut.isNotEmpty())
         {
-            std::fill(fftData.begin(), fftData.end(), 0.0f);
-            double frameEnergy = 0.0;
-            for (int i = 0; i < fftSize; ++i)
+            auto lines = juce::StringArray::fromLines(whereOut);
+            for (const auto& line : lines)
             {
-                float v = mono[offset + size_t(i)] * window[size_t(i)];
-                fftData[size_t(i)] = v;
-                frameEnergy += double(v * v);
+                juce::File f(line.trim());
+                if (f.existsAsFile())
+                    return f;
             }
+        }
 
-            if (frameEnergy < 1e-8)
-            {
-                onsetEnv.push_back(0.0);
-                continue;
-            }
+        juce::StringArray extraDirs {
+            "C:/ffmpeg/bin",
+            "C:/yt-dlp",
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("scoop/shims").getFullPathName(),
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".deno/bin").getFullPathName(),
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".local/bin").getFullPathName(),
+            "C:/ProgramData/chocolatey/bin"
+        };
+        for (const auto& dir : extraDirs)
+        {
+            juce::File f = juce::File(dir).getChildFile(exeName);
+            if (f.existsAsFile())
+                return f;
+        }
+       #else
+        auto localFile = binDir.getChildFile(baseName);
+        if (localFile.existsAsFile())
+            return localFile;
 
-            fft.performFrequencyOnlyForwardTransform(fftData.data());
+        auto appSupport = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+        auto reaperBinFile = appSupport.getChildFile("REAPER").getChildFile("YoutubeToReaper").getChildFile("bin").getChildFile(baseName);
+        if (reaperBinFile.existsAsFile())
+            return reaperBinFile;
 
-            double fluxLow = 0.0;
-            double fluxMid = 0.0;
-            double fluxHigh = 0.0;
+        auto whichOut = captureShellOutput("export PATH=$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.deno/bin:$HOME/.local/bin; which " + baseName + " 2>/dev/null");
+        if (whichOut.isNotEmpty())
+        {
+            juce::File f(whichOut.trim());
+            if (f.existsAsFile())
+                return f;
+        }
 
-            for (int b = minBin; b <= maxBin; ++b)
-            {
-                float mag = fftData[size_t(b)];
-                float diff = std::max(0.0f, mag - prevMag[size_t(b)]);
-                prevMag[size_t(b)] = mag;
+        juce::StringArray extraDirs {
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".deno/bin").getFullPathName(),
+            juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".local/bin").getFullPathName()
+        };
+        for (const auto& dir : extraDirs)
+        {
+            juce::File f = juce::File(dir).getChildFile(baseName);
+            if (f.existsAsFile())
+                return f;
+        }
+       #endif
 
-                double freq = double(b) * procRate / double(fftSize);
-                if (freq < 180.0)
-                    fluxLow += double(diff);
-                else if (freq < 2000.0)
-                    fluxMid += double(diff);
-                else
-                    fluxHigh += double(diff);
+        return {};
+    }
 
-                if (b > minBin && b < maxBin && mag > fftData[size_t(b - 1)] && mag >= fftData[size_t(b + 1)])
-                {
-                    double y0 = double(fftData[size_t(b - 1)]);
-                    double y1 = double(mag);
-                    double y2 = double(fftData[size_t(b + 1)]);
-                    double denom = (y0 - 2.0 * y1 + y2);
-                    double delta = (std::abs(denom) > 1e-12) ? 0.5 * (y0 - y2) / denom : 0.0;
-                    double exactFreq = (double(b) + delta) * procRate / double(fftSize);
+    juce::File getEssentiaPythonExecutable(const juce::File& binDir)
+    {
+       #if JUCE_WINDOWS
+        return binDir.getChildFile("essentia_env").getChildFile("Scripts").getChildFile("python.exe");
+       #else
+        return binDir.getChildFile("essentia_env").getChildFile("bin").getChildFile("python");
+       #endif
+    }
 
-                    if (exactFreq >= 40.0 && exactFreq <= 3500.0)
-                    {
-double midi = 69.0 + 12.0 * std::log2(exactFreq / 440.0);
-double bin36f = std::fmod(midi * 3.0, 36.0);
-if (bin36f < 0.0) bin36f += 36.0;
-int idx0 = ((int) std::floor(bin36f)) % 36;
-int idx1 = (idx0 + 1) % 36;
-double frac = bin36f - std::floor(bin36f);
-double weight = std::pow(y1, 1.35);
-if (exactFreq < 150.0)
-weight *= 1.8;
-hpcp36[size_t(idx0)] += weight * (1.0 - frac);
-hpcp36[size_t(idx1)] += weight * frac;
-if (exactFreq >= 40.0 && exactFreq <= 165.0)
+    void writeEssentiaAnalyzerScript(const juce::File& scriptFile)
+    {
+        juce::String script;
+        script << "import sys\n"
+               << "import essentia.standard as es\n"
+<< "path = sys.argv[1]\n"
+<< "loader = es.MonoLoader(filename=path, sampleRate=44100)\n"
+<< "audio = loader()\n"
+<< "rhythm = es.RhythmExtractor2013(method='multifeature')\n"
+<< "bpm, _, _, _, _ = rhythm(audio)\n"
+<< "bpm_val = float(bpm)\n"
+<< "while bpm_val > 0 and bpm_val < 100.0:\n"
+<< "    bpm_val *= 2.0\n"
+<< "while bpm_val > 220.0:\n"
+<< "    bpm_val *= 0.5\n"
+<< "key_ext = es.KeyExtractor(profileType='edma')\n"
+<< "key, scale, _ = key_ext(audio)\n"
+<< "key_str = key + ('m' if scale == 'minor' else '')\n"
+<< "print(f'BPM={round(bpm_val)}')\n"
+<< "print(f'KEY={key_str}')\n";
+scriptFile.replaceWithText(script);
+}
+AudioAnalysisResult analyzeWithEssentia(const juce::File& binDir, const juce::File& audioFile)
 {
-int pc = (((int) std::round(midi)) % 12 + 12) % 12;
-bassChroma[size_t(pc)] += weight;
-}
-}
-}
-}
-onsetEnv.push_back(fluxLow * 1.8 + fluxMid * 1.0 + fluxHigh * 0.7);
-}
-// --- BPM Estimation (100 - 220 BPM range) ---
-if (onsetEnv.size() > 64)
-{
-const int winFrames = std::max(4, (int) std::round(0.4 * procRate / hopSize));
-std::vector normOnset(onsetEnv.size(), 0.0);
-for (size_t i = 0; i < onsetEnv.size(); ++i)
-{
-size_t s = (i > size_t(winFrames)) ? i - size_t(winFrames) : 0;
-size_t e = std::min(onsetEnv.size(), i + size_t(winFrames) + 1);
-double sum = 0.0;
-for (size_t j = s; j < e; ++j)
-sum += onsetEnv[j];
-double mean = sum / double(e - s);
-normOnset[i] = std::max(0.0, onsetEnv[i] - mean * 1.05);
-}
-const double envRate = procRate / double(hopSize);
-double bestScore = -1.0;
-double bestRawBpm = 120.0;
-for (double candBpm = 55.0; candBpm <= 220.0; candBpm += 0.25)
-{
-double lagF = (60.0 / candBpm) * envRate;
-int lag0 = (int) std::floor(lagF);
-int lag1 = lag0 + 1;
-double frac = lagF - double(lag0);
-if (lag1 >= (int) (normOnset.size() / 2))
-continue;
-double acf = 0.0;
-int count = 0;
-for (size_t i = 0; i + size_t(lag1) < normOnset.size(); ++i)
-{
-double vLag = normOnset[i + size_t(lag0)] * (1.0 - frac)
-+ normOnset[i + size_t(lag1)] * frac;
-acf += normOnset[i] * vLag;
-++count;
-}
-if (count > 0)
-acf /= double(count);
-double lag2F = lagF * 2.0;
-int l2_0 = (int) std::floor(lag2F);
-int l2_1 = l2_0 + 1;
-if (l2_1 < (int) (normOnset.size() / 2))
-{
-double f2 = lag2F - double(l2_0);
-double acf2 = 0.0;
-int c2 = 0;
-for (size_t i = 0; i + size_t(l2_1) < normOnset.size(); ++i)
-{
-double v2 = normOnset[i + size_t(l2_0)] * (1.0 - f2)
-+ normOnset[i + size_t(l2_1)] * f2;
-acf2 += normOnset[i] * v2;
-++c2;
-}
-if (c2 > 0)
-acf += 0.45 * (acf2 / double(c2));
-}
-double folded = candBpm;
-while (folded < 100.0) folded *= 2.0;
-while (folded > 220.0) folded *= 0.5;
-double prior = 1.0 + 0.12 * std::exp(-std::pow((folded - 138.0) / 38.0, 2.0));
-double score = acf * prior;
-if (score > bestScore)
-{
-bestScore = score;
-bestRawBpm = candBpm;
-}
-}
-double finalBpm = bestRawBpm;
-while (finalBpm < 100.0)
-finalBpm *= 2.0;
-while (finalBpm > 220.0)
-finalBpm *= 0.5;
-result.bpm = (int) std::round(finalBpm);
-}
-// --- Key Estimation ---
-double totalHpcp = 0.0;
-for (double v : hpcp36) totalHpcp += v;
-if (totalHpcp > 0.0)
-{
-double s0 = 0.0, s1 = 0.0, s2 = 0.0;
-for (int n = 0; n < 12; ++n)
-{
-s0 += hpcp36[size_t(n * 3)];
-s1 += hpcp36[size_t(n * 3 + 1)];
-s2 += hpcp36[size_t(n * 3 + 2)];
-}
-int shift = 0;
-if (s1 > s0 && s1 >= s2) { shift = 1; result.tuningCents = 33; }
-else if (s2 > s0 && s2 > s1) { shift = 2; result.tuningCents = -33; }
-std::array<double, 12> chroma {};
-for (int n = 0; n < 12; ++n)
-{
-int center = (n * 3 + shift) % 36;
-int left = (center + 35) % 36;
-int right = (center + 1) % 36;
-chroma[size_t(n)] = hpcp36[size_t(center)]
-+ 0.35 * (hpcp36[size_t(left)] + hpcp36[size_t(right)]);
-}
-double maxC = *std::max_element(chroma.begin(), chroma.end());
-double maxB = *std::max_element(bassChroma.begin(), bassChroma.end());
-if (maxC > 0.0)
-for (double& v : chroma) v /= maxC;
-if (maxB > 0.0)
-for (double& v : bassChroma) v /= maxB;
-const std::array<double, 12> majProfile { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
-const std::array<double, 12> minProfile { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
-const std::array<const char*, 12> noteNames { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-auto pearson = [](const std::array<double, 12>& x, const std::array<double, 12>& prof, int root)
-{
-double mx = 0.0, my = 0.0;
-for (int i = 0; i < 12; ++i)
-{
-mx += x[size_t((root + i) % 12)];
-my += prof[size_t(i)];
-}
-mx /= 12.0;
-my /= 12.0;
-double num = 0.0, dx2 = 0.0, dy2 = 0.0;
-for (int i = 0; i < 12; ++i)
-{
-double dx = x[size_t((root + i) % 12)] - mx;
-double dy = prof[size_t(i)] - my;
-num += dx * dy;
-dx2 += dx * dx;
-dy2 += dy * dy;
-}
-double den = std::sqrt(dx2 * dy2);
-return (den > 1e-12) ? (num / den) : -1.0;
-};
-double bestCorr = -999.0;
-juce::String bestKey;
-for (int root = 0; root < 12; ++root)
-{
-double bassRootBonus = (maxB > 0.0) ? (0.14 * bassChroma[size_t(root)]) : 0.0;
-double majScore = pearson(chroma, majProfile, root) + bassRootBonus;
-if (majScore > bestCorr)
-{
-bestCorr = majScore;
-bestKey = juce::String(noteNames[size_t(root)]);
-}
-double minScore = pearson(chroma, minProfile, root) + bassRootBonus + 0.02;
-if (minScore > bestCorr)
-{
-bestCorr = minScore;
-bestKey = juce::String(noteNames[size_t(root)]) + "m";
-}
-}
-result.key = bestKey;
-}
-return result;
-}
-int runProcessDirect(const juce::StringArray& args, juce::String& outputOut)
-{
-juce::ChildProcess proc;
-if (!proc.start(args, 0))
-return -1;
-outputOut = proc.readAllProcessOutput();
-proc.waitForProcessToFinish(180000);
-return (int) proc.getExitCode();
-}
-juce::String captureShellOutput(const juce::String& cmd)
-{
-juce::ChildProcess proc;
-#if JUCE_WINDOWS
-juce::StringArray args { "cmd.exe", "/c", cmd };
-#else
-juce::StringArray args { "/bin/sh", "-c", cmd };
-#endif
-if (!proc.start(args, 0))
-return {};
-auto out = proc.readAllProcessOutput().trim();
-proc.waitForProcessToFinish(10000);
-if (proc.getExitCode() == 0)
-return out;
-return {};
-}
-juce::File findExecutableInSystemOrBin(const juce::File& binDir, const juce::String& baseName)
-{
-#if JUCE_WINDOWS
-auto exeName = baseName + ".exe";
-auto localFile = binDir.getChildFile(exeName);
-if (localFile.existsAsFile())
-return localFile;
-auto appData = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
-auto reaperBinFile = appData.getChildFile("REAPER").getChildFile("YoutubeToReaper").getChildFile("bin").getChildFile(exeName);
-if (reaperBinFile.existsAsFile())
-return reaperBinFile;
-auto whereOut = captureShellOutput("where " + exeName + " 2>nul");
-if (whereOut.isNotEmpty())
-{
-auto lines = juce::StringArray::fromLines(whereOut);
+AudioAnalysisResult res;
+if (!audioFile.existsAsFile())
+return res;
+auto pyExe = getEssentiaPythonExecutable(binDir);
+auto scriptFile = binDir.getChildFile("analyze_essentia.py");
+writeEssentiaAnalyzerScript(scriptFile);
+if (!pyExe.existsAsFile())
+return res;
+juce::String out;
+int code = runProcessDirect({ pyExe.getFullPathName(), scriptFile.getFullPathName(), audioFile.getFullPathName() }, out);
+if (code != 0 || out.isEmpty())
+return res;
+auto lines = juce::StringArray::fromLines(out);
 for (const auto& line : lines)
 {
-juce::File f(line.trim());
-if (f.existsAsFile())
-return f;
-}
-}
-juce::StringArray extraDirs {
-"C:/ffmpeg/bin",
-"C:/yt-dlp",
-juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("scoop/shims").getFullPathName(),
-juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".deno/bin").getFullPathName(),
-"C:/ProgramData/chocolatey/bin"
-};
-for (const auto& dir : extraDirs)
+auto trimmed = line.trim();
+if (trimmed.startsWith("BPM="))
 {
-juce::File f = juce::File(dir).getChildFile(exeName);
-if (f.existsAsFile())
-return f;
+int val = trimmed.substring(4).getIntValue();
+if (val >= 60 && val <= 240)
+res.bpm = val;
 }
-#else
-auto localFile = binDir.getChildFile(baseName);
-if (localFile.existsAsFile())
-return localFile;
-auto appSupport = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
-auto reaperBinFile = appSupport.getChildFile("REAPER").getChildFile("YoutubeToReaper").getChildFile("bin").getChildFile(baseName);
-if (reaperBinFile.existsAsFile())
-return reaperBinFile;
-auto whichOut = captureShellOutput("export PATH=$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.deno/bin; which " + baseName + " 2>/dev/null");
-if (whichOut.isNotEmpty())
+else if (trimmed.startsWith("KEY="))
 {
-juce::File f(whichOut.trim());
-if (f.existsAsFile())
-return f;
+auto k = parseKeyToken(trimmed.substring(4));
+if (k.isNotEmpty())
+res.key = k;
 }
-juce::StringArray extraDirs {
-"/opt/homebrew/bin",
-"/usr/local/bin",
-juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile(".deno/bin").getFullPathName()
-};
-for (const auto& dir : extraDirs)
-{
-juce::File f = juce::File(dir).getChildFile(baseName);
-if (f.existsAsFile())
-return f;
 }
-#endif
-return {};
+return res;
 }
 }
 YouTubeZapierdalaczAudioProcessor::WorkerThread::WorkerThread(YouTubeZapierdalaczAudioProcessor& p)
@@ -607,35 +394,34 @@ return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
 }
 juce::File YouTubeZapierdalaczAudioProcessor::getOutputDirectory() const
 {
-   #if JUCE_WINDOWS
-    HKEY hKey = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,
-                        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
-                        0, KEY_READ, &hKey) == ERROR_SUCCESS)
-    {
-        std::vector<wchar_t> rawPath(2048, 0);
-        DWORD dataSize = (DWORD) (rawPath.size() * sizeof(wchar_t));
-        DWORD type = 0;
-        if (RegQueryValueExW(hKey, L"{374DE290-123F-4565-9164-39C4925E467B}", nullptr, &type,
-                             (LPBYTE) rawPath.data(), &dataSize) == ERROR_SUCCESS)
-        {
-            std::vector<wchar_t> expandedPath(2048, 0);
-            ExpandEnvironmentStringsW(rawPath.data(), expandedPath.data(), (DWORD) expandedPath.size());
-            RegCloseKey(hKey);
-            juce::File dlDir(juce::String(expandedPath.data()).trim());
-            if (dlDir.getFullPathName().isNotEmpty())
-            {
-                dlDir.createDirectory();
-                return dlDir;
-            }
-        }
-        RegCloseKey(hKey);
-    }
-   #endif
-
-    auto fallback = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads");
-    fallback.createDirectory();
-    return fallback;
+#if JUCE_WINDOWS
+HKEY hKey = nullptr;
+if (RegOpenKeyExW(HKEY_CURRENT_USER,
+L"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+0, KEY_READ, &hKey) == ERROR_SUCCESS)
+{
+std::vector<wchar_t> rawPath(2048, 0);
+DWORD dataSize = (DWORD) (rawPath.size() * sizeof(wchar_t));
+DWORD type = 0;
+if (RegQueryValueExW(hKey, L"{374DE290-123F-4565-9164-39C4925E467B}", nullptr, &type,
+(LPBYTE) rawPath.data(), &dataSize) == ERROR_SUCCESS)
+{
+std::vector<wchar_t> expandedPath(2048, 0);
+ExpandEnvironmentStringsW(rawPath.data(), expandedPath.data(), (DWORD) expandedPath.size());
+RegCloseKey(hKey);
+juce::File dlDir(juce::String(expandedPath.data()).trim());
+if (dlDir.getFullPathName().isNotEmpty())
+{
+dlDir.createDirectory();
+return dlDir;
+}
+}
+RegCloseKey(hKey);
+}
+#endif
+auto fallback = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads");
+fallback.createDirectory();
+return fallback;
 }
 void YouTubeZapierdalaczAudioProcessor::updateState(const juce::String& status, bool busy, bool ready,
 const juce::String& bpm, const juce::String& key,
@@ -664,7 +450,7 @@ return;
 }
 {
 const juce::ScopedLock sl(stateLock);
-currentState.statusText = "Pobieranie...";
+currentState.statusText = "Pobieranie... (0.0 s)";
 currentState.isBusy = true;
 currentState.isReady = false;
 currentState.bpmText = "-";
@@ -681,7 +467,7 @@ if (!file.existsAsFile())
 return;
 {
 const juce::ScopedLock sl(stateLock);
-currentState.statusText = "Analiza tempa i tonacji...";
+currentState.statusText = "Analiza tempa i tonacji (Essentia)...";
 currentState.isBusy = true;
 currentState.isReady = false;
 currentState.bpmText = "-";
@@ -694,33 +480,28 @@ worker.notify();
 }
 void YouTubeZapierdalaczAudioProcessor::processLocalAnalysisJob(const juce::File& file)
 {
+auto binDir = getBinDirectory();
+if (!getEssentiaPythonExecutable(binDir).existsAsFile())
+ensureToolsInstalled();
 auto name = file.getFileNameWithoutExtension();
 auto textBpm = extractBpmFromText(name, {});
 auto textKey = extractKeyFromText(name, {});
 auto textDetune = extractDetuneFromText(name, {});
-AudioAnalysisResult dsp;
+AudioAnalysisResult ess;
 if (textBpm.isEmpty() || textKey.isEmpty())
-dsp = analyzeAudioFileDSP(file);
+ess = analyzeWithEssentia(binDir, file);
 juce::String bpmDisplay = "-";
 if (textBpm.isNotEmpty())
 bpmDisplay = textBpm + " BPM";
-else if (dsp.bpm > 0)
-bpmDisplay = "~" + juce::String(dsp.bpm) + " BPM";
+else if (ess.bpm > 0)
+bpmDisplay = juce::String(ess.bpm) + " BPM";
 juce::String keyDisplay = "-";
 if (textKey.isNotEmpty())
-{
 keyDisplay = textDetune.isNotEmpty() ? (textKey + " (" + textDetune + ")") : textKey;
-}
-else if (dsp.key.isNotEmpty())
-{
-keyDisplay = "~" + dsp.key;
-if (textDetune.isNotEmpty())
-keyDisplay += " (" + textDetune + ")";
-}
+else if (ess.key.isNotEmpty())
+keyDisplay = textDetune.isNotEmpty() ? (ess.key + " (" + textDetune + ")") : ess.key;
 else if (textDetune.isNotEmpty())
-{
 keyDisplay = "x (" + textDetune + ")";
-}
 updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, bpmDisplay, keyDisplay, file);
 }
 void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
@@ -730,12 +511,15 @@ binDir.createDirectory();
 auto ytdlp = findExecutableInSystemOrBin(binDir, "yt-dlp");
 auto ffmpeg = findExecutableInSystemOrBin(binDir, "ffmpeg");
 auto deno = findExecutableInSystemOrBin(binDir, "deno");
-if (ytdlp.existsAsFile() && ffmpeg.existsAsFile() && deno.existsAsFile())
+auto uv = findExecutableInSystemOrBin(binDir, "uv");
+auto essPy = getEssentiaPythonExecutable(binDir);
+if (ytdlp.existsAsFile() && ffmpeg.existsAsFile() && deno.existsAsFile() && essPy.existsAsFile())
 {
+writeEssentiaAnalyzerScript(binDir.getChildFile("analyze_essentia.py"));
 updateState("Gotowy - wklej link lub upusc plik audio", false, false);
 return;
 }
-updateState("Pierwsze uruchomienie: pobieranie narzedzi...", true, false);
+updateState("Instalacja narzedzi i Essentia (jednorazowo)...", true, false);
 auto binPath = binDir.getFullPathName();
 juce::String dummyOut;
 #if JUCE_WINDOWS
@@ -768,6 +552,15 @@ runProcessDirect({ "curl.exe", "-fL", url, "-o", zipFile.getFullPathName() }, du
 runProcessDirect({ "tar", "-xf", zipFile.getFullPathName(), "-C", binPath }, dummyOut);
 zipFile.deleteFile();
 }
+if (!uv.existsAsFile())
+{
+auto zipFile = binDir.getChildFile("uv.zip");
+auto url = juce::String("https://") + "github.com";
+runProcessDirect({ "curl.exe", "-fL", url, "-o", zipFile.getFullPathName() }, dummyOut);
+runProcessDirect({ "tar", "-xf", zipFile.getFullPathName(), "-C", binPath }, dummyOut);
+zipFile.deleteFile();
+uv = findExecutableInSystemOrBin(binDir, "uv");
+}
 #else
 if (!ytdlp.existsAsFile())
 {
@@ -797,11 +590,31 @@ runProcessDirect({ "unzip", "-o", zipFile.getFullPathName(), "-d", binPath }, du
 runProcessDirect({ "chmod", "+x", target.getFullPathName() }, dummyOut);
 zipFile.deleteFile();
 }
+if (!uv.existsAsFile())
+{
+auto zipFile = binDir.getChildFile("uv.tar.gz");
+auto arch = captureShellOutput("uname -m");
+auto asset = arch.contains("arm64") ? "uv-aarch64-apple-darwin.tar.gz" : "uv-x86_64-apple-darwin.tar.gz";
+auto url = juce::String("https://") + "github.com" + asset;
+runProcessDirect({ "curl", "-fL", url, "-o", zipFile.getFullPathName() }, dummyOut);
+runProcessDirect({ "tar", "-xzf", zipFile.getFullPathName(), "--strip-components=1", "-C", binPath }, dummyOut);
+zipFile.deleteFile();
+uv = findExecutableInSystemOrBin(binDir, "uv");
+}
 #endif
+if (uv.existsAsFile() && !essPy.existsAsFile())
+{
+updateState("Instalacja silnika analizy Essentia...", true, false);
+auto envDir = binDir.getChildFile("essentia_env");
+runProcessDirect({ uv.getFullPathName(), "venv", envDir.getFullPathName(), "--python", "3.11" }, dummyOut);
+runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(), "essentia" }, dummyOut);
+}
+writeEssentiaAnalyzerScript(binDir.getChildFile("analyze_essentia.py"));
 updateState("Gotowy - wklej link lub upusc plik audio", false, false);
 }
 void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& url)
 {
+const double jobStartSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
 auto binDir = getBinDirectory();
 auto outDir = getOutputDirectory();
 outDir.createDirectory();
@@ -823,7 +636,12 @@ return;
 auto jobId = "ytz_" + juce::String(juce::Time::currentTimeMillis());
 auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(jobId);
 tempDir.createDirectory();
-updateState("Pobieranie...", true, false);
+auto updateTimerStatus = [&](const juce::String& prefix)
+{
+double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
+updateState(prefix + " (" + juce::String(elapsed, 1) + " s)", true, false);
+};
+updateTimerStatus("Pobieranie...");
 auto titleFile = tempDir.getChildFile("title.txt");
 auto descFile = tempDir.getChildFile("desc.txt");
 juce::StringArray metaArgs;
@@ -845,7 +663,7 @@ metaArgs.add("before_dl:%(description)s");
 metaArgs.add(descFile.getFullPathName());
 metaArgs.add(url);
 juce::String metaOut;
-runProcessDirect(metaArgs, metaOut);
+runProcessWithLiveTimer(metaArgs, metaOut, & { updateTimerStatus("Pobieranie..."); });
 juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
 juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
 auto bpm = extractBpmFromText(titleText, descText);
@@ -877,7 +695,7 @@ dlArgs.add("-o");
 dlArgs.add(tempOutTemplate);
 dlArgs.add(url);
 juce::String dlOut;
-int exitCode = runProcessDirect(dlArgs, dlOut);
+int exitCode = runProcessWithLiveTimer(dlArgs, dlOut, & { updateTimerStatus("Pobieranie..."); });
 auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 if (exitCode != 0 || wavFiles.isEmpty())
 {
@@ -887,11 +705,11 @@ return;
 }
 auto tempWav = wavFiles.getFirst();
 auto baseSanitizedTitle = tempWav.getFileNameWithoutExtension();
-AudioAnalysisResult dsp;
+AudioAnalysisResult ess;
 if (bpm.isEmpty() || key.isEmpty())
 {
-updateState("Analiza tempa i tonacji...", true, false);
-dsp = analyzeAudioFileDSP(tempWav);
+updateTimerStatus("Analiza tempa i tonacji (Essentia)...");
+ess = analyzeWithEssentia(binDir, tempWav);
 }
 juce::StringArray metaParts;
 juce::String bpmDisplay = "-";
@@ -900,10 +718,10 @@ if (bpm.isNotEmpty())
 bpmDisplay = bpm + " BPM";
 metaParts.add(bpmDisplay);
 }
-else if (dsp.bpm > 0)
+else if (ess.bpm > 0)
 {
-bpmDisplay = "~" + juce::String(dsp.bpm) + " BPM";
-metaParts.add(juce::String(dsp.bpm) + " BPM");
+bpmDisplay = juce::String(ess.bpm) + " BPM";
+metaParts.add(bpmDisplay);
 }
 juce::String keyDisplay = "-";
 if (key.isNotEmpty())
@@ -911,12 +729,10 @@ if (key.isNotEmpty())
 keyDisplay = detune.isNotEmpty() ? (key + " (" + detune + ")") : key;
 metaParts.add(keyDisplay);
 }
-else if (dsp.key.isNotEmpty())
+else if (ess.key.isNotEmpty())
 {
-keyDisplay = "~" + dsp.key;
-if (detune.isNotEmpty())
-keyDisplay += " (" + detune + ")";
-metaParts.add(detune.isNotEmpty() ? (dsp.key + " (" + detune + ")") : dsp.key);
+keyDisplay = detune.isNotEmpty() ? (ess.key + " (" + detune + ")") : ess.key;
+metaParts.add(keyDisplay);
 }
 else if (detune.isNotEmpty())
 {
