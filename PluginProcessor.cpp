@@ -270,7 +270,7 @@ namespace
             return false;
 
         juce::String out;
-        return runProcessDirect({ pyExe.getFullPathName(), "-c", "import madmom, librosa, soundfile" }, out) == 0;
+        return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
     }
 
     void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
@@ -281,26 +281,11 @@ namespace
                << "os.environ['MPLCONFIGDIR'] = tempfile.gettempdir()\n"
                << "res_path = r'" << resultFile.getFullPathName() << "'\n"
                << "try:\n"
-               << "    import numpy as np, collections, collections.abc\n"
-               << "    for _attr in ('MutableSequence', 'Iterable', 'Mapping', 'MutableMapping', 'Sequence'):\n"
-               << "        if not hasattr(collections, _attr):\n"
-               << "            setattr(collections, _attr, getattr(collections.abc, _attr))\n"
-<< "    if not hasattr(np, 'float'): np.float = float\n"
-<< "    if not hasattr(np, 'int'): np.int = int\n"
-<< "    if not hasattr(np, 'bool'): np.bool = bool\n"
-<< "    if not hasattr(np, 'complex'): np.complex = complex\n"
-<< "    import soundfile as sf, librosa\n"
-<< "    from madmom.features.key import CNNKeyRecognitionProcessor, key_prediction_to_label\n"
-<< "    path = open(r'" << scriptFile.getSiblingFile("target_audio.txt").getFullPathName() << "', 'r', encoding='utf-8').read().strip()\n"
-<< "    key_proc = CNNKeyRecognitionProcessor()\n"
-<< "    probs = key_proc(path)\n"
-<< "    raw_label = key_prediction_to_label(probs)\n"
-<< "    parts = raw_label.strip().split()\n"
-<< "    note_part = parts.pop(0) if len(parts) > 0 else ''\n"
-<< "    mode_part = parts.pop(0).lower() if len(parts) > 0 else 'major'\n"
-<< "    best_key = note_part + ('m' if 'min' in mode_part else '')\n"
-<< "    info = sf.info(path)\n"
-<< "    sr = info.samplerate\n"
+               << "    import numpy as np, soundfile as sf, librosa\n"
+               << "    from scipy.signal import butter, sosfilt\n"
+               << "    path = open(r'" << scriptFile.getSiblingFile("target_audio.txt").getFullPathName() << "', 'r', encoding='utf-8').read().strip()\n"
+               << "    info = sf.info(path)\n"
+               << "    sr = info.samplerate\n"
 << "    max_frames = int(sr * 90)\n"
 << "    start_frame = max(0, (info.frames - max_frames) // 4)\n"
 << "    y, sr = sf.read(path, start=start_frame, frames=max_frames, always_2d=True)\n"
@@ -308,7 +293,7 @@ namespace
 << "    if sr != 22050:\n"
 << "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
 << "        sr = 22050\n"
-<< "    _, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
+<< "    y_harm, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
 << "    hop = 256\n"
 << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=40.0, fmax=250.0, n_mels=32)\n"
 << "    onset_snare = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=800.0, fmax=4500.0, n_mels=32)\n"
@@ -341,6 +326,45 @@ namespace
 << "    bpm_val = fine_bpm\n"
 << "    if bpm_val > 208.0:\n"
 << "        bpm_val *= 0.5\n"
+<< "    y_trim, _ = librosa.effects.trim(y_harm, top_db=35)\n"
+<< "    if len(y_trim) < sr * 4:\n"
+<< "        y_trim = y_harm\n"
+<< "    tuning = float(librosa.estimate_tuning(y=y_trim, sr=sr, bins_per_octave=36))\n"
+<< "    sos_sub = butter(6, 135.0, btype='lowpass', fs=sr, output='sos')\n"
+<< "    y_sub = sosfilt(sos_sub, y_trim).astype(np.float32)\n"
+<< "    sos_mid = butter(6, (130.0, 3200.0), btype='bandpass', fs=sr, output='sos')\n"
+<< "    y_mid = sosfilt(sos_mid, y_trim).astype(np.float32)\n"
+<< "    c_sub_mat = librosa.feature.chroma_stft(y=y_sub, sr=sr, n_fft=16384, hop_length=512)\n"
+<< "    c_mid_mat = librosa.feature.chroma_cqt(y=y_mid, sr=sr, hop_length=512, tuning=tuning, fmin=130.81, n_octaves=4, bins_per_octave=36, norm=2)\n"
+<< "    c_sub = np.mean(c_sub_mat, axis=1)\n"
+<< "    c_mid = np.mean(c_mid_mat, axis=1)\n"
+<< "    c_sub = c_sub / (np.max(c_sub) + 1e-8)\n"
+<< "    c_mid = c_mid / (np.max(c_mid) + 1e-8)\n"
+<< "    n_cols = len(c_sub_mat.T)\n"
+<< "    edge_k = max(2, n_cols // 10)\n"
+<< "    b_start = np.mean(np.take(c_sub_mat, range(0, edge_k), axis=1), axis=1)\n"
+<< "    b_end = np.mean(np.take(c_sub_mat, range(max(0, n_cols - edge_k), n_cols), axis=1), axis=1)\n"
+<< "    b_edge = 0.5 * (b_start + b_end)\n"
+<< "    b_edge = b_edge / (np.max(b_edge) + 1e-8)\n"
+<< "    cv = 0.65 * c_mid + 0.35 * c_sub\n"
+<< "    prof_maj = np.array((6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88))\n"
+<< "    prof_min = np.array((6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17))\n"
+<< "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
+<< "    best_score, best_key = -1e9, ''\n"
+<< "    for i, note in enumerate(notes):\n"
+<< "        r_corr_maj = float(np.corrcoef(cv, np.roll(prof_maj, i)).item(1))\n"
+<< "        r_corr_min = float(np.corrcoef(cv, np.roll(prof_min, i)).item(1))\n"
+<< "        root_b = float(c_sub.item(i))\n"
+<< "        edge_b = float(b_edge.item(i))\n"
+<< "        fifth_m = float(c_mid.item((i + 7) % 12))\n"
+<< "        maj3 = float(c_mid.item((i + 4) % 12))\n"
+<< "        min3 = float(c_mid.item((i + 3) % 12))\n"
+<< "        s_maj = r_corr_maj + 0.16 * root_b + 0.10 * edge_b + 0.06 * fifth_m + 0.08 * (maj3 - min3)\n"
+<< "        if s_maj > best_score:\n"
+<< "            best_score, best_key = s_maj, note\n"
+<< "        s_min = r_corr_min + 0.16 * root_b + 0.10 * edge_b + 0.06 * fifth_m + 0.08 * (min3 - maj3) + 0.015\n"
+<< "        if s_min > best_score:\n"
+<< "            best_score, best_key = s_min, note + 'm'\n"
 << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
 << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
 << "except Exception:\n"
@@ -675,20 +699,17 @@ uv = findExecutableInSystemOrBin(binDir, "uv");
 #endif
 if (uv.existsAsFile() && !isAnalyzerEnvReady(binDir))
 {
-updateState("Instalacja sieci neuronowej tonacji (madmom)...", true, false);
+updateState("Instalacja silnika analizy (librosa)...", true, false);
 auto envDir = binDir.getChildFile("essentia_env");
-juce::String venvOut, pipOut, madOut;
+juce::String venvOut, pipOut;
 if (!essPy.existsAsFile())
 {
 runProcessDirect({ uv.getFullPathName(), "venv", envDir.getFullPathName(), "--python", "3.11" }, venvOut);
 installLog << "Venv out: " << venvOut << "\n\n";
 }
 runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(),
-"numpy<2", "scipy", "cython", "soundfile", "librosa", "mido", "pytest" }, pipOut);
+"librosa", "soundfile", "scipy" }, pipOut);
 installLog << "Pip out: " << pipOut << "\n\n";
-runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(),
-"--no-build-isolation", "git+github.com" }, madOut);
-installLog << "Madmom out: " << madOut << "\n\n";
 }
 if (installLog.isNotEmpty())
 binDir.getChildFile("install_log.txt").replaceWithText(installLog);
