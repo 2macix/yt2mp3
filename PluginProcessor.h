@@ -1,8 +1,9 @@
 #pragma once
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
-class YouTubeToTrackAudioProcessor : public juce::AudioProcessor
+class YouTubeZapierdalaczAudioProcessor : public juce::AudioProcessor
 {
 public:
     struct StateSnapshot
@@ -16,8 +17,8 @@ public:
         juce::File readyFile;
     };
 
-    YouTubeToTrackAudioProcessor();
-    ~YouTubeToTrackAudioProcessor() override;
+    YouTubeZapierdalaczAudioProcessor();
+    ~YouTubeZapierdalaczAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -48,10 +49,11 @@ private:
     class WorkerThread : public juce::Thread
     {
     public:
-        explicit WorkerThread(YouTubeToTrackAudioProcessor& p);
+        explicit WorkerThread(YouTubeZapierdalaczAudioProcessor& p);
         void run() override;
+
     private:
-        YouTubeToTrackAudioProcessor& processor;
+        YouTubeZapierdalaczAudioProcessor& processor;
     };
 
     juce::File getBinDirectory() const;
@@ -70,5 +72,5 @@ private:
 
     WorkerThread worker;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(YouTubeToTrackAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(YouTubeZapierdalaczAudioProcessor)
 };
