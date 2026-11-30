@@ -299,7 +299,10 @@ return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundf
 void writeAudioAnalyzerScript(const juce::File& scriptFile)
 {
 juce::String script;
-script << "import sys, numpy as np, soundfile as sf, librosa\n"
+script << "import os, sys, tempfile\n"
+<< "os.environ['NUMBA_CACHE_DIR'] = tempfile.gettempdir()\n"
+<< "os.environ['MPLCONFIGDIR'] = tempfile.gettempdir()\n"
+<< "import numpy as np, soundfile as sf, librosa\n"
 << "path = sys.argv.pop()\n"
 << "y, sr = sf.read(path, always_2d=True)\n"
 << "y = np.mean(y, axis=1, dtype=np.float32)\n"
@@ -332,7 +335,8 @@ script << "import sys, numpy as np, soundfile as sf, librosa\n"
 << "print(f'KEY={best_key}')\n";
 scriptFile.replaceWithText(script);
 }
-AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile)
+AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
+const std::function<void(double)>& onTick = nullptr)
 {
 AudioAnalysisResult res;
 if (!audioFile.existsAsFile())
@@ -343,7 +347,8 @@ writeAudioAnalyzerScript(scriptFile);
 if (!pyExe.existsAsFile())
 return res;
 juce::String out;
-int code = runProcessDirect({ pyExe.getFullPathName(), scriptFile.getFullPathName(), audioFile.getFullPathName() }, out);
+int code = runProcessWithLiveTimer({ pyExe.getFullPathName(), scriptFile.getFullPathName(), audioFile.getFullPathName() }, out, onTick);
+binDir.getChildFile("analyze_log.txt").replaceWithText("Exit: " + juce::String(code) + "\n" + out);
 if (code != 0 || out.isEmpty())
 return res;
 auto lines = juce::StringArray::fromLines(out);
@@ -514,7 +519,7 @@ if (!file.existsAsFile())
 return;
 {
 const juce::ScopedLock sl(stateLock);
-currentState.statusText = "Analiza tempa i tonacji...";
+currentState.statusText = "Analiza tempa i tonacji... (0.0 s)";
 currentState.isBusy = true;
 currentState.isReady = false;
 currentState.bpmText = "-";
@@ -527,16 +532,26 @@ worker.notify();
 }
 void YouTubeZapierdalaczAudioProcessor::processLocalAnalysisJob(const juce::File& file)
 {
+const double jobStartSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
 auto binDir = getBinDirectory();
 if (!isAnalyzerEnvReady(binDir) && !gInstallAttemptedInSession)
 ensureToolsInstalled();
+auto updateTimerStatus = std::bind([this, jobStartSec](const juce::String& prefix)
+{
+double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
+updateState(prefix + " (" + juce::String(elapsed, 1) + " s)", true, false);
+}, std::placeholders::_1);
+auto tickAnalysis = std::bind(updateTimerStatus, juce::String("Analiza tempa i tonacji..."));
 auto name = file.getFileNameWithoutExtension();
 auto textBpm = extractBpmFromText(name, {});
 auto textKey = extractKeyFromText(name, {});
 auto textDetune = extractDetuneFromText(name, {});
 AudioAnalysisResult dsp;
 if (textBpm.isEmpty() || textKey.isEmpty())
-dsp = analyzeAudioWithLibrosa(binDir, file);
+{
+tickAnalysis(0.0);
+dsp = analyzeAudioWithLibrosa(binDir, file, tickAnalysis);
+}
 juce::String bpmDisplay = "-";
 if (textBpm.isNotEmpty())
 bpmDisplay = textBpm + " BPM";
@@ -769,8 +784,9 @@ auto baseSanitizedTitle = tempWav.getFileNameWithoutExtension();
 AudioAnalysisResult dsp;
 if (bpm.isEmpty() || key.isEmpty())
 {
-updateTimerStatus("Analiza tempa i tonacji...");
-dsp = analyzeAudioWithLibrosa(binDir, tempWav);
+auto tickAnalysis = std::bind(updateTimerStatus, juce::String("Analiza tempa i tonacji..."));
+tickAnalysis(0.0);
+dsp = analyzeAudioWithLibrosa(binDir, tempWav, tickAnalysis);
 }
 juce::StringArray metaParts;
 juce::String bpmDisplay = "-";
