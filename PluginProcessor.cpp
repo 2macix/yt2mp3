@@ -106,31 +106,6 @@ namespace
         return {};
     }
 
-    juce::String extractKeyFromText(const juce::String& title, const juce::String& desc)
-    {
-        std::regex reLabel("(?:key|tonacja|scale)\\s*[:=-]?\\s*([A-Ga-g](?:#|b|sharp|flat)?\\s*(?:minor|major|min|maj|m)?)", std::regex_constants::icase);
-        std::regex reInline("(?:^|[^A-Za-z])([A-Ga-g](?:#|b)?(?:minor|major|min|maj|m))(?=$|[^A-Za-z])", std::regex_constants::icase);
-
-        for (const auto& src : { title, desc })
-        {
-            std::string s = src.toStdString();
-            std::smatch m;
-            if (std::regex_search(s, m, reLabel))
-            {
-                auto k = parseKeyToken(juce::String(m.str(1)));
-                if (k.isNotEmpty())
-                    return k;
-            }
-            if (std::regex_search(s, m, reInline))
-            {
-                auto k = parseKeyToken(juce::String(m.str(1)));
-                if (k.isNotEmpty())
-                    return k;
-            }
-        }
-        return {};
-    }
-
     juce::String extractDetuneFromText(const juce::String& title, const juce::String& desc)
     {
         std::regex reDetune("detun(?:e|ed)?\\s*(?:by)?\\s*[:=-]?\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*(?:cents?|c)?", std::regex_constants::icase);
@@ -161,30 +136,64 @@ namespace
         return {};
     }
 
-    int runProcessWithLiveTimer(const juce::StringArray& args, juce::String& outputOut,
-                                const std::function<void(double)>& onTick)
+    int runProcessWithLiveProgress(const juce::StringArray& args, juce::String& outputOut,
+                                   const std::function<void(double, float)>& onTick,
+                                   const juce::File& stageFile = juce::File())
     {
         juce::ChildProcess proc;
         if (!proc.start(args, 0))
             return -1;
 
         const double startSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        float lastPct = -1.0f;
+        std::regex pctRegex("\\[download\\]\\s+(\\d+(?:\\.\\d+)?)%");
+
         while (proc.isRunning())
         {
+            char buf[512];
+            int bytesRead = proc.readProcessOutput(buf, sizeof(buf) - 1);
+            if (bytesRead > 0)
+            {
+                buf[bytesRead] = '\0';
+                juce::String chunk(buf);
+                outputOut << chunk;
+
+                std::string s = chunk.toStdString();
+                std::smatch m;
+                if (std::regex_search(s, m, pctRegex))
+                {
+                    float val = std::stof(m.str(1)) / 100.0f;
+                    lastPct = juce::jlimit(0.0f, 1.0f, val);
+                }
+                else if (chunk.contains("[ExtractAudio]"))
+                {
+                    lastPct = 1.0f;
+                }
+            }
+
+            if (stageFile.existsAsFile())
+            {
+                auto st = stageFile.loadFileAsString().trim();
+                if (st.isNotEmpty())
+                    lastPct = juce::jlimit(0.0f, 1.0f, st.getFloatValue());
+            }
+
             double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - startSec;
             if (onTick)
-                onTick(elapsed);
-            juce::Thread::sleep(100);
+                onTick(elapsed, lastPct);
+
+            if (bytesRead <= 0)
+                juce::Thread::sleep(80);
         }
 
-        outputOut = proc.readAllProcessOutput();
+        outputOut << proc.readAllProcessOutput();
         proc.waitForProcessToFinish(5000);
         return (int) proc.getExitCode();
     }
 
     int runProcessDirect(const juce::StringArray& args, juce::String& outputOut)
     {
-        return runProcessWithLiveTimer(args, outputOut, nullptr);
+        return runProcessWithLiveProgress(args, outputOut, nullptr);
     }
 
     juce::String captureShellOutput(const juce::String& cmd)
@@ -284,27 +293,32 @@ namespace
        #if JUCE_WINDOWS
         return binDir.getChildFile("essentia_env").getChildFile("Scripts").getChildFile("python.exe");
        #else
-        return binDir.getChildFile("essentia_env").getChildFile("bin").getChildFile("python");
-       #endif
-    }
-
-    bool isAnalyzerEnvReady(const juce::File& binDir)
-    {
-        auto pyExe = getAnalyzerPythonExecutable(binDir);
-        if (!pyExe.existsAsFile())
-            return false;
-
+return binDir.getChildFile("essentia_env").getChildFile("bin").getChildFile("python");
+#endif
+}
+bool isAnalyzerEnvReady(const juce::File& binDir)
+{
+auto pyExe = getAnalyzerPythonExecutable(binDir);
+if (!pyExe.existsAsFile())
+return false;
 juce::String out;
 return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
 }
-void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile, const juce::File& stageFile)
 {
 juce::String script;
 script << "import os, sys, tempfile, traceback\n"
 << "os.environ['NUMBA_CACHE_DIR'] = tempfile.gettempdir()\n"
 << "os.environ['MPLCONFIGDIR'] = tempfile.gettempdir()\n"
 << "res_path = r'" << resultFile.getFullPathName() << "'\n"
+<< "stg_path = r'" << stageFile.getFullPathName() << "'\n"
+<< "def set_stg(v):\n"
+<< "    try:\n"
+<< "        open(stg_path, 'w', encoding='utf-8').write(str(v))\n"
+<< "    except Exception:\n"
+<< "        pass\n"
 << "try:\n"
+<< "    set_stg(0.15)\n"
 << "    import numpy as np, soundfile as sf, librosa\n"
 << "    from scipy.signal import butter, sosfilt\n"
 << "    path = open(r'" << scriptFile.getSiblingFile("target_audio.txt").getFullPathName() << "', 'r', encoding='utf-8').read().strip()\n"
@@ -317,6 +331,7 @@ script << "import os, sys, tempfile, traceback\n"
 << "    if sr != 22050:\n"
 << "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
 << "        sr = 22050\n"
+<< "    set_stg(0.40)\n"
 << "    y_harm, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
 << "    hop = 256\n"
 << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=40.0, fmax=250.0, n_mels=32)\n"
@@ -326,18 +341,19 @@ script << "import os, sys, tempfile, traceback\n"
 << "    ftg_mean = np.mean(ftg, axis=1)\n"
 << "    freqs = librosa.fourier_tempo_frequencies(sr=sr, hop_length=hop, win_length=768)\n"
 << "    best_score, best_bpm = -1.0, 120.0\n"
-<< "    for cand in np.linspace(100.0, 220.0, 2401):\n"
+<< "    for cand in np.linspace(95.0, 206.0, 2221):\n"
 << "        c = float(cand)\n"
 << "        s_beat = float(np.interp(c, freqs, ftg_mean))\n"
 << "        s_half = float(np.interp(c * 0.5, freqs, ftg_mean))\n"
 << "        s_double = float(np.interp(c * 2.0, freqs, ftg_mean))\n"
-<< "        score = 1.35 * s_beat + 0.75 * s_half + 0.65 * s_double\n"
+<< "        octave_bias = 1.04 if c <= 196.0 else 0.88\n"
+<< "        score = (1.35 * s_beat + 0.75 * s_half + 0.65 * s_double) * octave_bias\n"
 << "        if score > best_score:\n"
 << "            best_score, best_bpm = score, c\n"
 << "    t_frames = np.arange(len(onset_env), dtype=np.float64) * (float(hop) / float(sr))\n"
 << "    env_zero = onset_env - np.mean(onset_env)\n"
 << "    fine_best_mag, fine_bpm = -1.0, best_bpm\n"
-<< "    for cand in np.linspace(best_bpm - 2.5, best_bpm + 2.5, 501):\n"
+<< "    for cand in np.linspace(best_bpm - 2.0, best_bpm + 2.0, 401):\n"
 << "        c = float(cand)\n"
 << "        w1 = 2.0 * np.pi * (c / 60.0)\n"
 << "        w05 = 2.0 * np.pi * (c / 120.0)\n"
@@ -347,32 +363,44 @@ script << "import os, sys, tempfile, traceback\n"
 << "        if mag > fine_best_mag:\n"
 << "            fine_best_mag, fine_bpm = mag, c\n"
 << "    bpm_val = fine_bpm\n"
-<< "    sos_sub = butter(6, 120.0, btype='lowpass', fs=sr, output='sos')\n"
+<< "    if bpm_val > 208.0:\n"
+<< "        bpm_val *= 0.5\n"
+<< "    set_stg(0.72)\n"
+<< "    sos_sub = butter(6, 115.0, btype='lowpass', fs=sr, output='sos')\n"
 << "    y_sub = sosfilt(sos_sub, y_harm).astype(np.float32)\n"
-<< "    sos_mid = butter(6, (180.0, 2800.0), btype='bandpass', fs=sr, output='sos')\n"
+<< "    sos_mid = butter(6, (95.0, 2600.0), btype='bandpass', fs=sr, output='sos')\n"
 << "    y_mid = sosfilt(sos_mid, y_harm).astype(np.float32)\n"
 << "    c_b_mat = librosa.feature.chroma_stft(y=y_sub, sr=sr, n_fft=16384, hop_length=512)\n"
-<< "    c_h_mat = librosa.feature.chroma_cqt(y=y_mid, sr=sr, hop_length=512, fmin=174.61, n_octaves=4, bins_per_octave=36)\n"
+<< "    c_h_mat = librosa.feature.chroma_cqt(y=y_mid, sr=sr, hop_length=512, fmin=98.0, n_octaves=5, bins_per_octave=36)\n"
 << "    c_b = np.mean(c_b_mat, axis=1)\n"
 << "    c_h = np.mean(c_h_mat, axis=1)\n"
 << "    c_b = c_b / (np.max(c_b) + 1e-8)\n"
 << "    c_h = c_h / (np.max(c_h) + 1e-8)\n"
-<< "    cv = 0.62 * c_h + 0.38 * c_b\n"
+<< "    n_cols = len(c_b_mat.T)\n"
+<< "    edge_k = max(2, n_cols // 8)\n"
+<< "    b_start = np.mean(np.take(c_b_mat, range(0, edge_k), axis=1), axis=1)\n"
+<< "    b_end = np.mean(np.take(c_b_mat, range(max(0, n_cols - edge_k), n_cols), axis=1), axis=1)\n"
+<< "    b_cad = 0.5 * (b_start + b_end)\n"
+<< "    b_cad = b_cad / (np.max(b_cad) + 1e-8)\n"
+<< "    cv = 0.60 * c_h + 0.40 * c_b\n"
 << "    shaath_maj = np.array((6.6, 2.0, 3.5, 2.1, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4))\n"
 << "    shaath_min = np.array((6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.1, 4.0, 2.7, 4.3, 3.2))\n"
 << "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
 << "    best_score, best_key = -1e9, ''\n"
 << "    for i, note in enumerate(notes):\n"
 << "        b_root = float(c_b.item(i))\n"
+<< "        b_edge = float(b_cad.item(i))\n"
+<< "        b_subdom = float(c_b.item((i + 5) % 12))\n"
 << "        b_rel = float(c_b.item((i + 9) % 12))\n"
 << "        m3 = float(c_h.item((i + 4) % 12))\n"
 << "        b3 = float(c_h.item((i + 3) % 12))\n"
-<< "        s_maj = float(np.corrcoef(cv, np.roll(shaath_maj, i)).item(1)) + 0.24 * b_root - 0.14 * b_rel + 0.10 * (m3 - b3)\n"
+<< "        s_maj = float(np.corrcoef(cv, np.roll(shaath_maj, i)).item(1)) + 0.22 * b_root + 0.14 * b_edge - 0.12 * b_subdom - 0.14 * b_rel + 0.10 * (m3 - b3)\n"
 << "        if s_maj > best_score:\n"
 << "            best_score, best_key = s_maj, note\n"
-<< "        s_min = float(np.corrcoef(cv, np.roll(shaath_min, i)).item(1)) + 0.24 * b_root + 0.10 * (b3 - m3) + 0.04\n"
+<< "        s_min = float(np.corrcoef(cv, np.roll(shaath_min, i)).item(1)) + 0.22 * b_root + 0.14 * b_edge - 0.12 * b_subdom + 0.10 * (b3 - m3) + 0.03\n"
 << "        if s_min > best_score:\n"
 << "            best_score, best_key = s_min, note + 'm'\n"
+<< "    set_stg(1.0)\n"
 << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
 << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
 << "except Exception:\n"
@@ -380,7 +408,7 @@ script << "import os, sys, tempfile, traceback\n"
 scriptFile.replaceWithText(script);
 }
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
-const std::function<void(double)>& onTick = nullptr)
+const std::function<void(double, float)>& onTick = nullptr)
 {
 AudioAnalysisResult res;
 if (!audioFile.existsAsFile())
@@ -388,14 +416,17 @@ return res;
 auto pyExe = getAnalyzerPythonExecutable(binDir);
 auto scriptFile = binDir.getChildFile("analyze_audio.py");
 auto resultFile = binDir.getChildFile("analysis_result.txt");
+auto stageFile = binDir.getChildFile("analysis_stage.txt");
 auto targetTxtFile = binDir.getChildFile("target_audio.txt");
 resultFile.deleteFile();
+stageFile.deleteFile();
 targetTxtFile.replaceWithText(audioFile.getFullPathName());
-writeAudioAnalyzerScript(scriptFile, resultFile);
+writeAudioAnalyzerScript(scriptFile, resultFile, stageFile);
 if (!pyExe.existsAsFile())
 return res;
 juce::String out;
-runProcessWithLiveTimer({ pyExe.getFullPathName(), scriptFile.getFullPathName() }, out, onTick);
+runProcessWithLiveProgress({ pyExe.getFullPathName(), scriptFile.getFullPathName() }, out, onTick, stageFile);
+stageFile.deleteFile();
 if (!resultFile.existsAsFile())
 return res;
 auto resText = resultFile.loadFileAsString();
@@ -406,7 +437,7 @@ auto trimmed = line.trim();
 if (trimmed.startsWith("BPM="))
 {
 int val = trimmed.substring(4).getIntValue();
-if (val >= 60 && val <= 240)
+if (val >= 60 && val <= 230)
 res.bpm = val;
 }
 else if (trimmed.startsWith("KEY="))
@@ -512,6 +543,7 @@ fallback.createDirectory();
 return fallback;
 }
 void YouTubeZapierdalaczAudioProcessor::updateState(const juce::String& status, bool busy, bool ready,
+float progressVal,
 const juce::String& bpm, const juce::String& key,
 const juce::File& file)
 {
@@ -519,6 +551,7 @@ const juce::ScopedLock sl(stateLock);
 currentState.statusText = status;
 currentState.isBusy = busy;
 currentState.isReady = ready;
+currentState.progress = progressVal;
 if (bpm.isNotEmpty()) currentState.bpmText = bpm;
 if (key.isNotEmpty()) currentState.keyText = key;
 if (file.existsAsFile()) currentState.readyFile = file;
@@ -533,14 +566,15 @@ void YouTubeZapierdalaczAudioProcessor::startDownload(const juce::String& rawUrl
 auto cleaned = cleanUrl(rawUrl);
 if (cleaned.isEmpty())
 {
-updateState("Wklej poprawny link https://...", false, false);
+updateState("Wklej poprawny link https://...", false, false, 0.0f);
 return;
 }
 {
 const juce::ScopedLock sl(stateLock);
-currentState.statusText = "Pobieranie... (0.0 s)";
+currentState.statusText = "Pobieranie... 0% (0.0 s)";
 currentState.isBusy = true;
 currentState.isReady = false;
+currentState.progress = 0.02f;
 currentState.bpmText = "-";
 currentState.keyText = "-";
 currentState.readyFile = juce::File();
@@ -555,9 +589,10 @@ if (!file.existsAsFile())
 return;
 {
 const juce::ScopedLock sl(stateLock);
-currentState.statusText = "Analiza tempa i tonacji... (0.0 s)";
+currentState.statusText = "Analiza tempa i tonacji... 0% (0.0 s)";
 currentState.isBusy = true;
 currentState.isReady = false;
+currentState.progress = 0.05f;
 currentState.bpmText = "-";
 currentState.keyText = "-";
 currentState.readyFile = juce::File();
@@ -572,17 +607,19 @@ const double jobStartSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
 auto binDir = getBinDirectory();
 if (!isAnalyzerEnvReady(binDir) && !gInstallAttemptedInSession)
 ensureToolsInstalled();
-auto updateTimerStatus = std::bind([this, jobStartSec](const juce::String& prefix)
+auto tickLocalAnalysis = [this, jobStartSec](double, float stagePct)
 {
 double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
-updateState(prefix + " (" + juce::String(elapsed, 1) + " s)", true, false);
-}, std::placeholders::_1);
-auto tickAnalysis = std::bind(updateTimerStatus, juce::String("Analiza tempa i tonacji..."));
+float p = stagePct >= 0.0f ? stagePct : juce::jmin(0.92f, static_cast(elapsed / 4.0));
+int pctInt = juce::roundToInt(p * 100.0f);
+updateState("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)",
+true, false, p);
+};
 auto name = file.getFileNameWithoutExtension();
 auto textBpm = extractBpmFromText(name, {});
 auto textDetune = extractDetuneFromText(name, {});
-tickAnalysis(0.0);
-AudioAnalysisResult dsp = analyzeAudioWithLibrosa(binDir, file, tickAnalysis);
+tickLocalAnalysis(0.0, 0.05f);
+AudioAnalysisResult dsp = analyzeAudioWithLibrosa(binDir, file, tickLocalAnalysis);
 juce::String bpmDisplay = "-";
 if (textBpm.isNotEmpty())
 bpmDisplay = textBpm + " BPM";
@@ -593,7 +630,7 @@ if (dsp.key.isNotEmpty())
 keyDisplay = textDetune.isNotEmpty() ? (dsp.key + " (" + textDetune + ")") : dsp.key;
 else if (textDetune.isNotEmpty())
 keyDisplay = "x (" + textDetune + ")";
-updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, bpmDisplay, keyDisplay, file);
+updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, 1.0f, bpmDisplay, keyDisplay, file);
 }
 void YouTubeZapierdalaczAudioProcessor::ensureToolsInstalled()
 {
@@ -607,11 +644,13 @@ auto uv = findExecutableInSystemOrBin(binDir, "uv");
 auto essPy = getAnalyzerPythonExecutable(binDir);
 if (ytdlp.existsAsFile() && ffmpeg.existsAsFile() && deno.existsAsFile() && isAnalyzerEnvReady(binDir))
 {
-writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"), binDir.getChildFile("analysis_result.txt"));
-updateState("Gotowy - wklej link lub upusc plik audio", false, false);
+writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"),
+binDir.getChildFile("analysis_result.txt"),
+binDir.getChildFile("analysis_stage.txt"));
+updateState("Gotowy - wklej link lub upusc plik audio", false, false, 0.0f);
 return;
 }
-updateState("Instalacja narzedzi audio (jednorazowo)...", true, false);
+updateState("Instalacja narzedzi audio (jednorazowo)...", true, false, 0.25f);
 auto binPath = binDir.getFullPathName();
 juce::String installLog;
 juce::String dummyOut;
@@ -700,7 +739,7 @@ uv = findExecutableInSystemOrBin(binDir, "uv");
 #endif
 if (uv.existsAsFile() && !isAnalyzerEnvReady(binDir))
 {
-updateState("Instalacja silnika analizy (librosa)...", true, false);
+updateState("Instalacja silnika analizy (librosa)...", true, false, 0.65f);
 auto envDir = binDir.getChildFile("essentia_env");
 juce::String venvOut, pipOut;
 if (!essPy.existsAsFile())
@@ -713,8 +752,10 @@ installLog << "Pip out: " << pipOut << "\n\n";
 }
 if (installLog.isNotEmpty())
 binDir.getChildFile("install_log.txt").replaceWithText(installLog);
-writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"), binDir.getChildFile("analysis_result.txt"));
-updateState("Gotowy - wklej link lub upusc plik audio", false, false);
+writeAudioAnalyzerScript(binDir.getChildFile("analyze_audio.py"),
+binDir.getChildFile("analysis_result.txt"),
+binDir.getChildFile("analysis_stage.txt"));
+updateState("Gotowy - wklej link lub upusc plik audio", false, false, 0.0f);
 }
 void YouTubeZapierdalaczAudioProcessor::processDownloadJob(const juce::String& url)
 {
@@ -734,19 +775,34 @@ deno = findExecutableInSystemOrBin(binDir, "deno");
 }
 if (!ytdlp.existsAsFile())
 {
-updateState("Brak yt-dlp - sprawdz internet", false, false);
+updateState("Brak yt-dlp - sprawdz internet", false, false, 0.0f);
 return;
 }
 auto jobId = "ytz_" + juce::String(juce::Time::currentTimeMillis());
 auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(jobId);
 tempDir.createDirectory();
-auto updateTimerStatus = std::bind([this, jobStartSec](const juce::String& prefix)
+auto tickMeta = [this, jobStartSec](double, float)
 {
 double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
-updateState(prefix + " (" + juce::String(elapsed, 1) + " s)", true, false);
-}, std::placeholders::_1);
-auto tickDownload = std::bind(updateTimerStatus, juce::String("Pobieranie..."));
-tickDownload(0.0);
+float p = juce::jmin(0.10f, static_cast(elapsed * 0.03));
+int pctInt = juce::roundToInt(p * 100.0f);
+updateState("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
+};
+auto tickDownload = [this, jobStartSec](double, float dlPct)
+{
+double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
+float p = dlPct >= 0.0f ? (0.10f + 0.65f * dlPct) : juce::jmin(0.70f, 0.10f + static_cast(elapsed * 0.06));
+int pctInt = juce::roundToInt(p * 100.0f);
+updateState("Pobieranie... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
+};
+auto tickAnalysis = [this, jobStartSec](double, float stgPct)
+{
+double elapsed = (juce::Time::getMillisecondCounterHiRes() * 0.001) - jobStartSec;
+float p = stgPct >= 0.0f ? (0.75f + 0.25f * stgPct) : juce::jmin(0.98f, 0.76f + static_cast(elapsed * 0.02));
+int pctInt = juce::roundToInt(p * 100.0f);
+updateState("Analiza tempa i tonacji... " + juce::String(pctInt) + "% (" + juce::String(elapsed, 1) + " s)", true, false, p);
+};
+tickMeta(0.0, 0.0f);
 auto titleFile = tempDir.getChildFile("title.txt");
 auto descFile = tempDir.getChildFile("desc.txt");
 juce::StringArray metaArgs;
@@ -768,7 +824,7 @@ metaArgs.add("before_dl:%(description)s");
 metaArgs.add(descFile.getFullPathName());
 metaArgs.add(url);
 juce::String metaOut;
-runProcessWithLiveTimer(metaArgs, metaOut, tickDownload);
+runProcessWithLiveProgress(metaArgs, metaOut, tickMeta);
 juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
 juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
 auto bpm = extractBpmFromText(titleText, descText);
@@ -776,6 +832,7 @@ auto detune = extractDetuneFromText(titleText, descText);
 auto tempOutTemplate = tempDir.getChildFile("%(title)s.%(ext)s").getFullPathName();
 juce::StringArray dlArgs;
 dlArgs.add(ytdlp.getFullPathName());
+dlArgs.add("--newline");
 dlArgs.add("--no-playlist");
 dlArgs.add("--no-part");
 dlArgs.add("--force-overwrites");
@@ -799,18 +856,17 @@ dlArgs.add("-o");
 dlArgs.add(tempOutTemplate);
 dlArgs.add(url);
 juce::String dlOut;
-int exitCode = runProcessWithLiveTimer(dlArgs, dlOut, tickDownload);
+int exitCode = runProcessWithLiveProgress(dlArgs, dlOut, tickDownload);
 auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 if (exitCode != 0 || wavFiles.isEmpty())
 {
 tempDir.deleteRecursively();
-updateState("Blad pobierania - sprawdz link", false, false);
+updateState("Blad pobierania - sprawdz link", false, false, 0.0f);
 return;
 }
 auto tempWav = wavFiles.getFirst();
 auto baseSanitizedTitle = tempWav.getFileNameWithoutExtension();
-auto tickAnalysis = std::bind(updateTimerStatus, juce::String("Analiza tempa i tonacji..."));
-tickAnalysis(0.0);
+tickAnalysis(0.0, 0.0f);
 AudioAnalysisResult dsp = analyzeAudioWithLibrosa(binDir, tempWav, tickAnalysis);
 juce::StringArray metaParts;
 juce::String bpmDisplay = "-";
@@ -848,10 +904,10 @@ moved = tempWav.copyFileTo(finalFile);
 tempDir.deleteRecursively();
 if (!moved || !finalFile.existsAsFile())
 {
-updateState("Blad zapisu w Pobrane", false, false);
+updateState("Blad zapisu w Pobrane", false, false, 0.0f);
 return;
 }
-updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, bpmDisplay, keyDisplay, finalFile);
+updateState("Gotowe! Przeciagnij plik ponizej do DAW", false, true, 1.0f, bpmDisplay, keyDisplay, finalFile);
 }
 const juce::String YouTubeZapierdalaczAudioProcessor::getName() const { return "YouTube Zapierdalacz"; }
 bool YouTubeZapierdalaczAudioProcessor::acceptsMidi() const { return false; }
