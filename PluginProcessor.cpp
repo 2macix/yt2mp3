@@ -289,8 +289,8 @@ namespace
         juce::String script;
         script << "import sys\n"
                << "import essentia.standard as es\n"
-<< "path = sys.argv[1]\n"
-<< "loader = es.MonoLoader(filename=path, sampleRate=44100)\n"
+               << "path = sys.argv.pop()\n"
+               << "loader = es.MonoLoader(filename=path, sampleRate=44100)\n"
 << "audio = loader()\n"
 << "rhythm = es.RhythmExtractor2013(method='multifeature')\n"
 << "bpm, _, _, _, _ = rhythm(audio)\n"
