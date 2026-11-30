@@ -15,7 +15,7 @@ YouTubeZapierdalaczAudioProcessorEditor::YouTubeZapierdalaczAudioProcessorEditor
     urlEditor.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff1a1c26));
     urlEditor.setColour(juce::TextEditor::textColourId, juce::Colours::white);
     urlEditor.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff2e3244));
-    urlEditor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xffe4e3ad));
+    urlEditor.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff7c5cff));
     urlEditor.setFont(juce::FontOptions(14.0f));
     urlEditor.onReturnKey = [this] { triggerDownloadFromInput(); };
     addAndMakeVisible(urlEditor);
@@ -65,10 +65,10 @@ void YouTubeZapierdalaczAudioProcessorEditor::timerCallback()
     urlEditor.setEnabled(!cachedState.isBusy);
 
     if (cachedState.isBusy)
-        spinnerPhase += 0.14f;
+        spinnerPhase += 0.16f;
 
     if (cachedState.isReady && cachedState.readyFile.existsAsFile())
-        pulsePhase += 0.08f;
+        pulsePhase += 0.14f;
     else
         pulsePhase = 0.0f;
 
@@ -84,12 +84,12 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
     g.setGradientFill(bgGrad);
     g.fillAll();
 
-    g.setColour(juce::Colour(0xffe4e3ad));
+    g.setColour(juce::Colour(0xff7c5cff));
     g.fillRect(0.0f, 0.0f, bounds.getWidth(), 3.0f);
 
-    g.setColour(juce::Colour(0xffe4e3ad));
+    g.setColour(juce::Colours::white);
     g.setFont(juce::FontOptions(18.0f, juce::Font::bold));
-    g.drawText("YOUTUBE ZAPIERDALACZ", 22, 16, 320, 24, juce::Justification::left);
+    g.drawText("YOUTUBE ZAPIERDALACZ", 22, 16, 300, 24, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff7f859c));
     g.setFont(juce::FontOptions(11.5f));
@@ -98,7 +98,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
     auto statusDotArea = juce::Rectangle<float>(bounds.getWidth() - 38.0f, 22.0f, 16.0f, 16.0f);
     if (cachedState.isBusy)
     {
-        g.setColour(juce::Colour(0xffe4e3ad));
+        g.setColour(juce::Colour(0xff7c5cff));
         juce::Path arc;
         arc.addCentredArc(statusDotArea.getCentreX(), statusDotArea.getCentreY(), 7.0f, 7.0f,
                           0.0f, spinnerPhase, spinnerPhase + 4.2f, true);
@@ -139,18 +139,20 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
     if (cachedState.isReady && cachedState.readyFile.existsAsFile())
     {
         float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
-        auto baseFill = juce::Colour(0xff152b24);
-        auto brightFill = juce::Colour(0xff1e3f35);
-        auto fillCol = baseFill.interpolatedWith(brightFill, isHoveringDragZone ? 0.85f : (pulse * 0.45f));
+        auto baseBg = juce::Colour(0xff132a22);
+        auto brightBg = juce::Colour(0xff1e4d3b);
+        auto fillCol = baseBg.interpolatedWith(brightBg, isHoveringDragZone ? 1.0f : pulse);
 
-        auto borderCol = juce::Colour(0xff26d07c).withAlpha(isHoveringDragZone ? 1.0f : (0.55f + 0.45f * pulse));
+        auto baseBorder = juce::Colour(0xff1d9c5e);
+        auto brightBorder = juce::Colour(0xff52ffaa);
+        auto borderCol = baseBorder.interpolatedWith(brightBorder, isHoveringDragZone ? 1.0f : pulse);
 
         g.setColour(fillCol);
         g.fillRoundedRectangle(dzFloat, 10.0f);
         g.setColour(borderCol);
-        g.drawRoundedRectangle(dzFloat, 10.0f, isHoveringDragZone ? 2.0f : 1.5f);
+        g.drawRoundedRectangle(dzFloat, 10.0f, isHoveringDragZone ? 2.4f : (1.5f + 0.9f * pulse));
 
-        g.setColour(juce::Colour(0xff26d07c));
+        g.setColour(brightBorder);
         g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
         g.drawText("PRZECIAGNIJ DO DAW:", dragZoneBounds.getX() + 14, dragZoneBounds.getY() + 10, dragZoneBounds.getWidth() - 28, 16, juce::Justification::left);
 
@@ -188,7 +190,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::mouseDrag(const juce::MouseEvent& 
 
     if (cachedState.isReady && cachedState.readyFile.existsAsFile())
     {
-        if (dragZoneBounds.contains(e.getMouseDownPosition()) && e.getDistanceFromDragStart() > 4)
+        if (dragZoneBounds.contains(e.getMouseDownPosition()) && e.getDistanceFromDragStart() > 5)
         {
             dragStartedInGesture = true;
             juce::StringArray files;
@@ -205,13 +207,13 @@ void YouTubeZapierdalaczAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
 
 void YouTubeZapierdalaczAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
 {
-    bool canDrag = cachedState.isReady && cachedState.readyFile.existsAsFile();
-    bool nowHover = canDrag && dragZoneBounds.contains(e.getPosition());
+    bool canDrag = cachedState.isReady && cachedState.readyFile.existsAsFile()
+                   && dragZoneBounds.contains(e.getPosition());
 
-    if (nowHover != isHoveringDragZone)
+    if (canDrag != isHoveringDragZone)
     {
-        isHoveringDragZone = nowHover;
-        setMouseCursor(isHoveringDragZone ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        isHoveringDragZone = canDrag;
+        setMouseCursor(canDrag ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
 }
