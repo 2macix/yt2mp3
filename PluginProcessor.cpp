@@ -4,6 +4,8 @@
  #endif
  #include <windows.h>
  #include <shlobj.h>
+ #undef min
+ #undef max
 #endif
 
 #include "PluginProcessor.h"
