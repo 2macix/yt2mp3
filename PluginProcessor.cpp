@@ -273,7 +273,7 @@ namespace
         return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
     }
 
-    void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+     void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -328,21 +328,23 @@ namespace
                << "        bpm_val *= 0.5\n"
                << "    sos_sub = butter(6, 110.0, btype='lowpass', fs=sr, output='sos')\n"
                << "    y_sub = sosfilt(sos_sub, y_harm).astype(np.float32)\n"
-               << "    sos_mid = butter(6, (195.0, 2800.0), btype='bandpass', fs=sr, output='sos')\n"
+               << "    sos_mid = butter(6, (210.0, 2800.0), btype='bandpass', fs=sr, output='sos')\n"
                << "    y_mid = sosfilt(sos_mid, y_harm).astype(np.float32)\n"
                << "    c_b_mat = librosa.feature.chroma_stft(y=y_sub, sr=sr, n_fft=16384, hop_length=512)\n"
-               << "    c_h_mat = librosa.feature.chroma_cqt(y=y_mid, sr=sr, hop_length=512, fmin=196.0, n_octaves=4, bins_per_octave=36)\n"
+               << "    c_h_mat = librosa.feature.chroma_cqt(y=y_mid, sr=sr, hop_length=512, fmin=220.0, n_octaves=4, bins_per_octave=36)\n"
                << "    c_b = np.mean(c_b_mat, axis=1)\n"
                << "    c_h = np.mean(c_h_mat, axis=1)\n"
                << "    c_b = c_b / (np.max(c_b) + 1e-8)\n"
                << "    c_h = c_h / (np.max(c_h) + 1e-8)\n"
+               << "    c_h_clean = np.maximum(0.0, c_h - 0.35 * np.roll(c_b, 7))\n"
+               << "    c_h_clean = c_h_clean / (np.max(c_h_clean) + 1e-8)\n"
                << "    n_cols = len(c_b_mat.T)\n"
                << "    edge_k = max(2, n_cols // 8)\n"
                << "    b_start = np.mean(np.take(c_b_mat, range(0, edge_k), axis=1), axis=1)\n"
                << "    b_end = np.mean(np.take(c_b_mat, range(max(0, n_cols - edge_k), n_cols), axis=1), axis=1)\n"
                << "    b_cad = 0.5 * (b_start + b_end)\n"
                << "    b_cad = b_cad / (np.max(b_cad) + 1e-8)\n"
-               << "    cv = 0.62 * c_h + 0.38 * c_b\n"
+               << "    cv = 0.58 * c_h_clean + 0.42 * c_b\n"
                << "    shaath_maj = np.array((6.6, 2.0, 3.5, 2.1, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4))\n"
                << "    shaath_min = np.array((6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.1, 4.0, 2.7, 4.3, 3.2))\n"
                << "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
@@ -353,12 +355,12 @@ namespace
                << "        b_subdom = float(c_b.item((i + 5) % 12))\n"
                << "        b_dom = float(c_b.item((i + 7) % 12))\n"
                << "        b_rel = float(c_b.item((i + 9) % 12))\n"
-               << "        m3 = float(c_h.item((i + 4) % 12))\n"
-               << "        b3 = float(c_h.item((i + 3) % 12))\n"
-               << "        s_maj = float(np.corrcoef(cv, np.roll(shaath_maj, i)).item(1)) + 0.25 * b_root + 0.16 * b_edge - 0.14 * b_subdom - 0.14 * b_dom - 0.14 * b_rel + 0.10 * (m3 - b3)\n"
+               << "        m3 = float(c_h_clean.item((i + 4) % 12))\n"
+               << "        b3 = float(c_h_clean.item((i + 3) % 12))\n"
+               << "        s_maj = float(np.corrcoef(cv, np.roll(shaath_maj, i)).item(1)) + 0.28 * b_root + 0.18 * b_edge - 0.18 * b_subdom - 0.14 * b_dom - 0.14 * b_rel + 0.10 * (m3 - b3)\n"
                << "        if s_maj > best_score:\n"
                << "            best_score, best_key = s_maj, note\n"
-               << "        s_min = float(np.corrcoef(cv, np.roll(shaath_min, i)).item(1)) + 0.25 * b_root + 0.16 * b_edge - 0.14 * b_subdom - 0.14 * b_dom + 0.10 * (b3 - m3) + 0.03\n"
+               << "        s_min = float(np.corrcoef(cv, np.roll(shaath_min, i)).item(1)) + 0.28 * b_root + 0.18 * b_edge - 0.18 * b_subdom - 0.14 * b_dom + 0.10 * (b3 - m3) + 0.03\n"
                << "        if s_min > best_score:\n"
                << "            best_score, best_key = s_min, note + 'm'\n"
                << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
