@@ -8,6 +8,29 @@ namespace
         auto ext = juce::File(path).getFileExtension().toLowerCase();
         return ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".ogg";
     }
+
+    juce::String formatKeyForDisplay(const juce::String& rawKey)
+    {
+        auto k = rawKey.trim();
+        if (k.isEmpty() || k == "-")
+            return k;
+
+        juce::String suffix;
+        int parenIdx = k.indexOf("(");
+        if (parenIdx > 0)
+        {
+            suffix = " " + k.substring(parenIdx).trim();
+            k = k.substring(0, parenIdx).trim();
+        }
+
+        if (k == "x")
+            return k + suffix;
+
+        if (k.endsWithChar('m'))
+            return k.dropLastCharacters(1) + " minor" + suffix;
+
+        return k + " major" + suffix;
+    }
 }
 
 YouTubeZapierdalaczAudioProcessorEditor::YouTubeZapierdalaczAudioProcessorEditor(YouTubeZapierdalaczAudioProcessor& p)
@@ -39,6 +62,7 @@ YouTubeZapierdalaczAudioProcessorEditor::YouTubeZapierdalaczAudioProcessorEditor
     downloadButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff7c5cff));
     downloadButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff6544eb));
     downloadButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+    downloadButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff9ca3af));
     downloadButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     downloadButton.onClick = [this] { triggerDownload(); };
     addAndMakeVisible(downloadButton);
@@ -78,7 +102,13 @@ void YouTubeZapierdalaczAudioProcessorEditor::triggerDownload()
 void YouTubeZapierdalaczAudioProcessorEditor::timerCallback()
 {
     cachedState = audioProcessor.getStateSnapshot();
+
     downloadButton.setEnabled(!cachedState.isBusy);
+    downloadButton.setButtonText(cachedState.isBusy ? "PRACUJE..." : "POBIERZ");
+    downloadButton.setColour(juce::TextButton::buttonColourId,
+                             cachedState.isBusy ? juce::Colour(0xff2a2e3f) : juce::Colour(0xff7c5cff));
+    downloadButton.setMouseCursor(cachedState.isBusy ? juce::MouseCursor::NormalCursor
+                                                     : juce::MouseCursor::PointingHandCursor);
 
     if (cachedState.isReady)
     {
@@ -134,7 +164,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(juce::Colours::white);
     g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
     g.drawText(cachedState.bpmText, 36, 148, 190, 28, juce::Justification::centredLeft);
-    g.drawText(cachedState.keyText, getWidth() / 2 + 18, 148, 190, 28, juce::Justification::centredLeft);
+    g.drawText(formatKeyForDisplay(cachedState.keyText), getWidth() / 2 + 18, 148, 190, 28, juce::Justification::centredLeft);
 
     auto dropRect = dragAreaBounds.toFloat();
     float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
@@ -217,49 +247,42 @@ void YouTubeZapierdalaczAudioProcessorEditor::mouseDrag(const juce::MouseEvent& 
         performExternalDragDropOfFiles(files, false);
     }
 }
-
 void YouTubeZapierdalaczAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
 {
-    dragStartedInGesture = false;
+dragStartedInGesture = false;
 }
-
 void YouTubeZapierdalaczAudioProcessorEditor::mouseMove(const juce::MouseEvent& event)
 {
-    bool over = cachedState.isReady && cachedState.readyFile.existsAsFile() && dragAreaBounds.contains(event.getPosition());
-    if (over != isHoveringDragZone)
-    {
-        isHoveringDragZone = over;
-        setMouseCursor(over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
-        repaint();
-    }
+bool over = cachedState.isReady && cachedState.readyFile.existsAsFile() && dragAreaBounds.contains(event.getPosition());
+if (over != isHoveringDragZone)
+{
+isHoveringDragZone = over;
+setMouseCursor(over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+repaint();
 }
-
+}
 void YouTubeZapierdalaczAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
 {
-    dragStartedInGesture = false;
-    if (isHoveringDragZone)
-    {
-        isHoveringDragZone = false;
-        setMouseCursor(juce::MouseCursor::NormalCursor);
-        repaint();
-    }
+dragStartedInGesture = false;
+if (isHoveringDragZone)
+{
+isHoveringDragZone = false;
+setMouseCursor(juce::MouseCursor::NormalCursor);
+repaint();
 }
-
+}
 bool YouTubeZapierdalaczAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
 {
-    for (const auto& f : files)
-        if (isSupportedAudioFile(f))
-            return true;
-
-    return false;
+for (const auto& f : files)
+if (isSupportedAudioFile(f))
+return true;
+return false;
 }
-
 void YouTubeZapierdalaczAudioProcessorEditor::fileDragEnter(const juce::StringArray&, int, int)
 {
-    isFileDraggedOver = true;
-    repaint();
+isFileDraggedOver = true;
+repaint();
 }
-
 void YouTubeZapierdalaczAudioProcessorEditor::fileDragExit(const juce::StringArray&)
 {
 isFileDraggedOver = false;
