@@ -270,10 +270,16 @@ namespace
             return false;
 
         juce::String out;
-        return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
+        if (runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) != 0)
+            return false;
+
+        if (!binDir.getChildFile("essentia_checked.flag").existsAsFile())
+            return false;
+
+        return true;
     }
 
-      void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+    void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -282,92 +288,84 @@ namespace
                << "res_path = r'" << resultFile.getFullPathName() << "'\n"
                << "try:\n"
                << "    import numpy as np, soundfile as sf, librosa\n"
-               << "    from scipy.signal import butter, sosfilt\n"
                << "    path = open(r'" << scriptFile.getSiblingFile("target_audio.txt").getFullPathName() << "', 'r', encoding='utf-8').read().strip()\n"
-               << "    info = sf.info(path)\n"
-               << "    sr = info.samplerate\n"
-               << "    max_frames = int(sr * 90)\n"
-               << "    start_frame = max(0, (info.frames - max_frames) // 4)\n"
-               << "    y, sr = sf.read(path, start=start_frame, frames=max_frames, always_2d=True)\n"
-               << "    y = np.mean(y, axis=1, dtype=np.float32)\n"
-               << "    if sr != 22050:\n"
-               << "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
-               << "        sr = 22050\n"
-               << "    y_harm, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
-               << "    hop = 256\n"
-               << "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=40.0, fmax=250.0, n_mels=32)\n"
-               << "    onset_snare = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=800.0, fmax=4500.0, n_mels=32)\n"
-               << "    onset_env = 0.55 * onset_low + 0.45 * onset_snare\n"
-               << "    ftg = np.abs(librosa.feature.fourier_tempogram(onset_envelope=onset_env, sr=sr, hop_length=hop, win_length=768))\n"
-               << "    ftg_mean = np.mean(ftg, axis=1)\n"
-               << "    freqs = librosa.fourier_tempo_frequencies(sr=sr, hop_length=hop, win_length=768)\n"
-               << "    best_score, best_bpm = -1.0, 120.0\n"
-               << "    for cand in np.linspace(95.0, 206.0, 2221):\n"
-               << "        c = float(cand)\n"
-               << "        s_beat = float(np.interp(c, freqs, ftg_mean))\n"
-               << "        s_half = float(np.interp(c * 0.5, freqs, ftg_mean))\n"
-               << "        s_double = float(np.interp(c * 2.0, freqs, ftg_mean))\n"
-               << "        octave_bias = 1.04 if c <= 196.0 else 0.88\n"
-               << "        score = (1.35 * s_beat + 0.75 * s_half + 0.65 * s_double) * octave_bias\n"
-               << "        if score > best_score:\n"
-               << "            best_score, best_bpm = score, c\n"
-               << "    t_frames = np.arange(len(onset_env), dtype=np.float64) * (float(hop) / float(sr))\n"
-               << "    env_zero = onset_env - np.mean(onset_env)\n"
-               << "    fine_best_mag, fine_bpm = -1.0, best_bpm\n"
-               << "    for cand in np.linspace(best_bpm - 2.0, best_bpm + 2.0, 401):\n"
-               << "        c = float(cand)\n"
-               << "        w1 = 2.0 * np.pi * (c / 60.0)\n"
-               << "        w05 = 2.0 * np.pi * (c / 120.0)\n"
-               << "        m1 = float(np.abs(np.sum(env_zero * np.exp(-1j * w1 * t_frames))))\n"
-               << "        m05 = float(np.abs(np.sum(env_zero * np.exp(-1j * w05 * t_frames))))\n"
-               << "        mag = m1 + 0.85 * m05\n"
-               << "        if mag > fine_best_mag:\n"
-               << "            fine_best_mag, fine_bpm = mag, c\n"
-               << "    bpm_val = fine_bpm\n"
-               << "    if bpm_val > 208.0:\n"
-               << "        bpm_val *= 0.5\n"
-               << "    y_tun, _ = librosa.effects.trim(y_harm, top_db=35)\n"
-               << "    if len(y_tun) < sr * 4:\n"
-               << "        y_tun = y_harm\n"
-               << "    sos_sub = butter(6, 130.0, btype='lowpass', fs=sr, output='sos')\n"
-               << "    y_sub = sosfilt(sos_sub, y_tun).astype(np.float32)\n"
-               << "    c_full_mat = librosa.feature.chroma_cqt(y=y_tun, sr=sr, hop_length=512, fmin=55.0, n_octaves=6, bins_per_octave=36, norm=2)\n"
-               << "    c_sub_mat = librosa.feature.chroma_stft(y=y_sub, sr=sr, n_fft=16384, hop_length=512)\n"
-               << "    c_full = np.mean(c_full_mat, axis=1)\n"
-               << "    c_sub = np.mean(c_sub_mat, axis=1)\n"
-               << "    c_full = c_full / (np.max(c_full) + 1e-8)\n"
-               << "    c_sub = c_sub / (np.max(c_sub) + 1e-8)\n"
-               << "    _, beats = librosa.beat.beat_track(onset_envelope=onset_env, sr=sr, hop_length=hop, bpm=bpm_val)\n"
-               << "    b_frames = np.clip((beats * hop) // 512, 0, len(c_sub_mat.T) - 1)\n"
-               << "    if len(b_frames) >= 8:\n"
-               << "        bar_starts = np.take(b_frames, range(0, len(b_frames), 4))\n"
-               << "        c_down = np.mean(np.take(c_sub_mat, bar_starts, axis=1), axis=1)\n"
-               << "    else:\n"
-               << "        c_down = c_sub.copy()\n"
-               << "    c_down = c_down / (np.max(c_down) + 1e-8)\n"
-               << "    temp_maj = np.array((5.0, 2.0, 3.5, 2.0, 4.5, 4.0, 2.0, 4.5, 2.0, 3.5, 1.5, 4.0))\n"
-               << "    temp_min = np.array((5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 1.5, 4.0))\n"
-               << "    cv = 0.72 * c_full + 0.28 * c_sub\n"
-               << "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
-               << "    best_score, best_key = -1e9, ''\n"
-               << "    for i, note in enumerate(notes):\n"
-               << "        d_root = float(c_down.item(i))\n"
-               << "        b_root = float(c_sub.item(i))\n"
-               << "        m3 = float(c_full.item((i + 4) % 12))\n"
-               << "        b3 = float(c_full.item((i + 3) % 12))\n"
-               << "        s_maj = float(np.corrcoef(cv, np.roll(temp_maj, i)).item(1)) + 0.24 * d_root + 0.12 * b_root + 0.14 * (m3 - b3)\n"
-               << "        if s_maj > best_score:\n"
-               << "            best_score, best_key = s_maj, note\n"
-               << "        s_min = float(np.corrcoef(cv, np.roll(temp_min, i)).item(1)) + 0.24 * d_root + 0.12 * b_root + 0.14 * (b3 - m3) + 0.02\n"
-               << "        if s_min > best_score:\n"
-               << "            best_score, best_key = s_min, note + 'm'\n"
-               << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
-               << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
-               << "except Exception:\n"
-               << "    open(res_path, 'w', encoding='utf-8').write(traceback.format_exc())\n";
-
-        scriptFile.replaceWithText(script);
-    }
+<< "    best_key = ''\n"
+<< "    try:\n"
+<< "        import essentia.standard as es\n"
+<< "        audio_44k = es.MonoLoader(filename=path, sampleRate=44100)()\n"
+<< "        k_edma, s_edma, st_edma = es.KeyExtractor(profileType='edma')(audio_44k)\n"
+<< "        k_bgate, s_bgate, st_bgate = es.KeyExtractor(profileType='bgate')(audio_44k)\n"
+<< "        if st_bgate > st_edma + 0.06:\n"
+<< "            rk, rs = k_bgate, s_bgate\n"
+<< "        else:\n"
+<< "            rk, rs = k_edma, s_edma\n"
+<< "        best_key = rk + ('m' if rs == 'minor' else '')\n"
+<< "    except Exception:\n"
+<< "        best_key = ''\n"
+<< "    info = sf.info(path)\n"
+<< "    sr = info.samplerate\n"
+<< "    max_frames = int(sr * 90)\n"
+<< "    start_frame = max(0, (info.frames - max_frames) // 4)\n"
+<< "    y, sr = sf.read(path, start=start_frame, frames=max_frames, always_2d=True)\n"
+<< "    y = np.mean(y, axis=1, dtype=np.float32)\n"
+<< "    if sr != 22050:\n"
+<< "        y = librosa.resample(y, orig_sr=sr, target_sr=22050)\n"
+<< "        sr = 22050\n"
+<< "    y_harm, y_perc = librosa.effects.hpss(y, margin=3.0)\n"
+<< "    hop = 256\n"
+<< "    onset_low = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=40.0, fmax=250.0, n_mels=32)\n"
+<< "    onset_snare = librosa.onset.onset_strength(y=y_perc, sr=sr, hop_length=hop, fmin=800.0, fmax=4500.0, n_mels=32)\n"
+<< "    onset_env = 0.55 * onset_low + 0.45 * onset_snare\n"
+<< "    ftg = np.abs(librosa.feature.fourier_tempogram(onset_envelope=onset_env, sr=sr, hop_length=hop, win_length=768))\n"
+<< "    ftg_mean = np.mean(ftg, axis=1)\n"
+<< "    freqs = librosa.fourier_tempo_frequencies(sr=sr, hop_length=hop, win_length=768)\n"
+<< "    best_score, best_bpm = -1.0, 120.0\n"
+<< "    for cand in np.linspace(95.0, 206.0, 2221):\n"
+<< "        c = float(cand)\n"
+<< "        s_beat = float(np.interp(c, freqs, ftg_mean))\n"
+<< "        s_half = float(np.interp(c * 0.5, freqs, ftg_mean))\n"
+<< "        s_double = float(np.interp(c * 2.0, freqs, ftg_mean))\n"
+<< "        octave_bias = 1.04 if c <= 196.0 else 0.88\n"
+<< "        score = (1.35 * s_beat + 0.75 * s_half + 0.65 * s_double) * octave_bias\n"
+<< "        if score > best_score:\n"
+<< "            best_score, best_bpm = score, c\n"
+<< "    t_frames = np.arange(len(onset_env), dtype=np.float64) * (float(hop) / float(sr))\n"
+<< "    env_zero = onset_env - np.mean(onset_env)\n"
+<< "    fine_best_mag, fine_bpm = -1.0, best_bpm\n"
+<< "    for cand in np.linspace(best_bpm - 2.0, best_bpm + 2.0, 401):\n"
+<< "        c = float(cand)\n"
+<< "        w1 = 2.0 * np.pi * (c / 60.0)\n"
+<< "        w05 = 2.0 * np.pi * (c / 120.0)\n"
+<< "        m1 = float(np.abs(np.sum(env_zero * np.exp(-1j * w1 * t_frames))))\n"
+<< "        m05 = float(np.abs(np.sum(env_zero * np.exp(-1j * w05 * t_frames))))\n"
+<< "        mag = m1 + 0.85 * m05\n"
+<< "        if mag > fine_best_mag:\n"
+<< "            fine_best_mag, fine_bpm = mag, c\n"
+<< "    bpm_val = fine_bpm\n"
+<< "    if bpm_val > 208.0:\n"
+<< "        bpm_val *= 0.5\n"
+<< "    if not best_key:\n"
+<< "        tuning = librosa.estimate_tuning(y=y_harm, sr=sr, bins_per_octave=36)\n"
+<< "        cqt = librosa.feature.chroma_cqt(y=y_harm, sr=sr, hop_length=512, tuning=tuning, fmin=65.41, n_octaves=5, bins_per_octave=36, norm=2)\n"
+<< "        cv = np.median(cqt, axis=1)\n"
+<< "        cv = cv / (np.max(cv) + 1e-8)\n"
+<< "        edma_maj = np.array((6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88))\n"
+<< "        edma_min = np.array((6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17))\n"
+<< "        notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
+<< "        ks = -1e9\n"
+<< "        for i, note in enumerate(notes):\n"
+<< "            sm = float(np.corrcoef(cv, np.roll(edma_maj, i)).item(1))\n"
+<< "            if sm > ks:\n"
+<< "                ks, best_key = sm, note\n"
+<< "            sn = float(np.corrcoef(cv, np.roll(edma_min, i)).item(1))\n"
+<< "            if sn > ks:\n"
+<< "                ks, best_key = sn, note + 'm'\n"
+<< "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
+<< "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
+<< "except Exception:\n"
+<< "    open(res_path, 'w', encoding='utf-8').write(traceback.format_exc())\n";
+scriptFile.replaceWithText(script);
+}
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
 const std::function<void(double)>& onTick = nullptr)
 {
@@ -696,9 +694,9 @@ uv = findExecutableInSystemOrBin(binDir, "uv");
 #endif
 if (uv.existsAsFile() && !isAnalyzerEnvReady(binDir))
 {
-updateState("Instalacja silnika analizy (librosa)...", true, false);
+updateState("Instalacja silnika analizy (Essentia + librosa)...", true, false);
 auto envDir = binDir.getChildFile("essentia_env");
-juce::String venvOut, pipOut;
+juce::String venvOut, pipOut, essOut;
 if (!essPy.existsAsFile())
 {
 runProcessDirect({ uv.getFullPathName(), "venv", envDir.getFullPathName(), "--python", "3.11" }, venvOut);
@@ -706,6 +704,9 @@ installLog << "Venv out: " << venvOut << "\n\n";
 }
 runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(), "librosa", "soundfile", "scipy" }, pipOut);
 installLog << "Pip out: " << pipOut << "\n\n";
+runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(), "essentia" }, essOut);
+installLog << "Essentia out: " << essOut << "\n\n";
+binDir.getChildFile("essentia_checked.flag").replaceWithText("1");
 }
 if (installLog.isNotEmpty())
 binDir.getChildFile("install_log.txt").replaceWithText(installLog);
