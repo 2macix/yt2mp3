@@ -3,6 +3,7 @@
   #define NOMINMAX
  #endif
  #include <windows.h>
+ #include <shlobj.h>
 #endif
 
 #include "PluginProcessor.h"
@@ -293,8 +294,8 @@ namespace
         if (!pyExe.existsAsFile())
             return false;
 
-        juce::String out;
-return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile" }, out) == 0;
+juce::String out;
+return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
 }
 void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
 {
@@ -346,70 +347,32 @@ script << "import os, sys, tempfile, traceback\n"
 << "        if mag > fine_best_mag:\n"
 << "            fine_best_mag, fine_bpm = mag, c\n"
 << "    bpm_val = fine_bpm\n"
-<< "    sos_sub = butter(6, 130.0, btype='lowpass', fs=sr, output='sos')\n"
+<< "    sos_sub = butter(6, 120.0, btype='lowpass', fs=sr, output='sos')\n"
 << "    y_sub = sosfilt(sos_sub, y_harm).astype(np.float32)\n"
-<< "    sos_mid = butter(4, (130.0, 2600.0), btype='bandpass', fs=sr, output='sos')\n"
+<< "    sos_mid = butter(6, (180.0, 2800.0), btype='bandpass', fs=sr, output='sos')\n"
 << "    y_mid = sosfilt(sos_mid, y_harm).astype(np.float32)\n"
 << "    c_b_mat = librosa.feature.chroma_stft(y=y_sub, sr=sr, n_fft=16384, hop_length=512)\n"
-<< "    c_h_mat = librosa.feature.chroma_cqt(y=y_mid, sr=sr, hop_length=512, fmin=130.81, n_octaves=4, bins_per_octave=36)\n"
-<< "    min_len = min(len(c_b_mat.T), len(c_h_mat.T))\n"
-<< "    beat_sec = 60.0 / (bpm_val * 0.5 if bpm_val > 135.0 else bpm_val)\n"
-<< "    bar_frames = max(4, int(round((4.0 * beat_sec * sr) / 512.0)))\n"
-<< "    n_bars = max(1, min_len // bar_frames)\n"
+<< "    c_h_mat = librosa.feature.chroma_cqt(y=y_mid, sr=sr, hop_length=512, fmin=174.61, n_octaves=4, bins_per_octave=36)\n"
+<< "    c_b = np.mean(c_b_mat, axis=1)\n"
+<< "    c_h = np.mean(c_h_mat, axis=1)\n"
+<< "    c_b = c_b / (np.max(c_b) + 1e-8)\n"
+<< "    c_h = c_h / (np.max(c_h) + 1e-8)\n"
+<< "    cv = 0.62 * c_h + 0.38 * c_b\n"
+<< "    shaath_maj = np.array((6.6, 2.0, 3.5, 2.1, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4))\n"
+<< "    shaath_min = np.array((6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.1, 4.0, 2.7, 4.3, 3.2))\n"
 << "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
-<< "    key_scores = np.zeros(24, dtype=np.float64)\n"
-<< "    prev_chord = -1\n"
-<< "    for b in range(n_bars):\n"
-<< "        f0 = b * bar_frames\n"
-<< "        f1 = min(min_len, f0 + bar_frames)\n"
-<< "        if f1 <= f0:\n"
-<< "            continue\n"
-<< "        seg_b = np.mean(np.take(c_b_mat, range(f0, f1), axis=1), axis=1)\n"
-<< "        seg_h = np.mean(np.take(c_h_mat, range(f0, f1), axis=1), axis=1)\n"
-<< "        energy = float(np.sum(seg_h) + np.sum(seg_b))\n"
-<< "        if energy < 1e-5:\n"
-<< "            continue\n"
-<< "        seg_b = seg_b / (np.max(seg_b) + 1e-8)\n"
-<< "        seg_h = seg_h / (np.max(seg_h) + 1e-8)\n"
-<< "        best_c, best_c_score = 0, -1e9\n"
-<< "        for i in range(12):\n"
-<< "            r = float(seg_b.item(i))\n"
-<< "            f5 = float(seg_h.item((i + 7) % 12))\n"
-<< "            m3 = float(seg_h.item((i + 4) % 12))\n"
-<< "            b3 = float(seg_h.item((i + 3) % 12))\n"
-<< "            sc_maj = 1.45 * r + 0.85 * m3 + 0.55 * f5 - 0.50 * b3\n"
-<< "            if sc_maj > best_c_score:\n"
-<< "                best_c_score, best_c = sc_maj, i\n"
-<< "            sc_min = 1.45 * r + 0.85 * b3 + 0.55 * f5 - 0.50 * m3 + 0.04\n"
-<< "            if sc_min > best_c_score:\n"
-<< "                best_c_score, best_c = sc_min, 12 + i\n"
-<< "        bar_pos = b % 4\n"
-<< "        w_bar = 1.85 if bar_pos == 0 else (1.30 if bar_pos == 2 else 1.0)\n"
-<< "        np.add.at(key_scores, best_c, w_bar)\n"
-<< "        if prev_chord >= 0:\n"
-<< "            prev_root = prev_chord % 12\n"
-<< "            cur_root = best_c % 12\n"
-<< "            if (prev_root - cur_root) % 12 == 7:\n"
-<< "                np.add.at(key_scores, best_c, 1.40)\n"
-<< "        prev_chord = best_c\n"
-<< "    c_b_all = np.mean(c_b_mat, axis=1)\n"
-<< "    c_h_all = np.mean(c_h_mat, axis=1)\n"
-<< "    c_b_all = c_b_all / (np.max(c_b_all) + 1e-8)\n"
-<< "    c_h_all = c_h_all / (np.max(c_h_all) + 1e-8)\n"
-<< "    cv = 0.52 * c_h_all + 0.48 * c_b_all\n"
-<< "    kk_maj = np.array((6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88))\n"
-<< "    kk_min = np.array((6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17))\n"
-<< "    max_ks = float(np.max(key_scores)) + 1e-8\n"
-<< "    final_best, best_key = -1e9, ''\n"
+<< "    best_score, best_key = -1e9, ''\n"
 << "    for i, note in enumerate(notes):\n"
-<< "        corr_maj = float(np.corrcoef(cv, np.roll(kk_maj, i)).item(1))\n"
-<< "        s_maj = corr_maj + 0.55 * (float(key_scores.item(i)) / max_ks)\n"
-<< "        if s_maj > final_best:\n"
-<< "            final_best, best_key = s_maj, note\n"
-<< "        corr_min = float(np.corrcoef(cv, np.roll(kk_min, i)).item(1))\n"
-<< "        s_min = corr_min + 0.55 * (float(key_scores.item(12 + i)) / max_ks) + 0.02\n"
-<< "        if s_min > final_best:\n"
-<< "            final_best, best_key = s_min, note + 'm'\n"
+<< "        b_root = float(c_b.item(i))\n"
+<< "        b_rel = float(c_b.item((i + 9) % 12))\n"
+<< "        m3 = float(c_h.item((i + 4) % 12))\n"
+<< "        b3 = float(c_h.item((i + 3) % 12))\n"
+<< "        s_maj = float(np.corrcoef(cv, np.roll(shaath_maj, i)).item(1)) + 0.24 * b_root - 0.14 * b_rel + 0.10 * (m3 - b3)\n"
+<< "        if s_maj > best_score:\n"
+<< "            best_score, best_key = s_maj, note\n"
+<< "        s_min = float(np.corrcoef(cv, np.roll(shaath_min, i)).item(1)) + 0.24 * b_root + 0.10 * (b3 - m3) + 0.04\n"
+<< "        if s_min > best_score:\n"
+<< "            best_score, best_key = s_min, note + 'm'\n"
 << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
 << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
 << "except Exception:\n"
@@ -532,28 +495,16 @@ return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
 juce::File YouTubeZapierdalaczAudioProcessor::getOutputDirectory() const
 {
 #if JUCE_WINDOWS
-HKEY hKey = nullptr;
-if (RegOpenKeyExW(HKEY_CURRENT_USER,
-L"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
-0, KEY_READ, &hKey) == ERROR_SUCCESS)
+PWSTR pszPath = nullptr;
+if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &pszPath)) && pszPath != nullptr)
 {
-std::vector<wchar_t> rawPath(2048, 0);
-DWORD dataSize = (DWORD) (rawPath.size() * sizeof(wchar_t));
-DWORD type = 0;
-if (RegQueryValueExW(hKey, L"{374DE290-123F-4565-9164-39C4925E467B}", nullptr, &type,
-(LPBYTE) rawPath.data(), &dataSize) == ERROR_SUCCESS)
-{
-std::vector<wchar_t> expandedPath(2048, 0);
-ExpandEnvironmentStringsW(rawPath.data(), expandedPath.data(), (DWORD) expandedPath.size());
-RegCloseKey(hKey);
-juce::File dlDir(juce::String(expandedPath.data()).trim());
+juce::File dlDir(juce::String(pszPath).trim());
+CoTaskMemFree(pszPath);
 if (dlDir.getFullPathName().isNotEmpty())
 {
 dlDir.createDirectory();
 return dlDir;
 }
-}
-RegCloseKey(hKey);
 }
 #endif
 auto fallback = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads");
@@ -629,23 +580,16 @@ updateState(prefix + " (" + juce::String(elapsed, 1) + " s)", true, false);
 auto tickAnalysis = std::bind(updateTimerStatus, juce::String("Analiza tempa i tonacji..."));
 auto name = file.getFileNameWithoutExtension();
 auto textBpm = extractBpmFromText(name, {});
-auto textKey = extractKeyFromText(name, {});
 auto textDetune = extractDetuneFromText(name, {});
-AudioAnalysisResult dsp;
-if (textBpm.isEmpty() || textKey.isEmpty())
-{
 tickAnalysis(0.0);
-dsp = analyzeAudioWithLibrosa(binDir, file, tickAnalysis);
-}
+AudioAnalysisResult dsp = analyzeAudioWithLibrosa(binDir, file, tickAnalysis);
 juce::String bpmDisplay = "-";
 if (textBpm.isNotEmpty())
 bpmDisplay = textBpm + " BPM";
 else if (dsp.bpm > 0)
 bpmDisplay = juce::String(dsp.bpm) + " BPM";
 juce::String keyDisplay = "-";
-if (textKey.isNotEmpty())
-keyDisplay = textDetune.isNotEmpty() ? (textKey + " (" + textDetune + ")") : textKey;
-else if (dsp.key.isNotEmpty())
+if (dsp.key.isNotEmpty())
 keyDisplay = textDetune.isNotEmpty() ? (dsp.key + " (" + textDetune + ")") : dsp.key;
 else if (textDetune.isNotEmpty())
 keyDisplay = "x (" + textDetune + ")";
@@ -764,7 +708,7 @@ if (!essPy.existsAsFile())
 runProcessDirect({ uv.getFullPathName(), "venv", envDir.getFullPathName(), "--python", "3.11" }, venvOut);
 installLog << "Venv out: " << venvOut << "\n\n";
 }
-runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(), "librosa", "soundfile" }, pipOut);
+runProcessDirect({ uv.getFullPathName(), "pip", "install", "--python", essPy.getFullPathName(), "librosa", "soundfile", "scipy" }, pipOut);
 installLog << "Pip out: " << pipOut << "\n\n";
 }
 if (installLog.isNotEmpty())
@@ -828,7 +772,6 @@ runProcessWithLiveTimer(metaArgs, metaOut, tickDownload);
 juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
 juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
 auto bpm = extractBpmFromText(titleText, descText);
-auto key = extractKeyFromText(titleText, descText);
 auto detune = extractDetuneFromText(titleText, descText);
 auto tempOutTemplate = tempDir.getChildFile("%(title)s.%(ext)s").getFullPathName();
 juce::StringArray dlArgs;
@@ -866,13 +809,9 @@ return;
 }
 auto tempWav = wavFiles.getFirst();
 auto baseSanitizedTitle = tempWav.getFileNameWithoutExtension();
-AudioAnalysisResult dsp;
-if (bpm.isEmpty() || key.isEmpty())
-{
 auto tickAnalysis = std::bind(updateTimerStatus, juce::String("Analiza tempa i tonacji..."));
 tickAnalysis(0.0);
-dsp = analyzeAudioWithLibrosa(binDir, tempWav, tickAnalysis);
-}
+AudioAnalysisResult dsp = analyzeAudioWithLibrosa(binDir, tempWav, tickAnalysis);
 juce::StringArray metaParts;
 juce::String bpmDisplay = "-";
 if (bpm.isNotEmpty())
@@ -886,12 +825,7 @@ bpmDisplay = juce::String(dsp.bpm) + " BPM";
 metaParts.add(bpmDisplay);
 }
 juce::String keyDisplay = "-";
-if (key.isNotEmpty())
-{
-keyDisplay = detune.isNotEmpty() ? (key + " (" + detune + ")") : key;
-metaParts.add(keyDisplay);
-}
-else if (dsp.key.isNotEmpty())
+if (dsp.key.isNotEmpty())
 {
 keyDisplay = detune.isNotEmpty() ? (dsp.key + " (" + detune + ")") : dsp.key;
 metaParts.add(keyDisplay);
