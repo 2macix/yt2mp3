@@ -10,11 +10,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Clone JUCE
-        shell: bash
-        run: |
-          REPO="juce-framework/JUCE.git"
-          git clone --depth 1 --branch 8.0.4 "https://github.com{REPO}"
       - name: Configure CMake
         run: cmake -B build
       - name: Build VST3
@@ -29,11 +24,6 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Clone JUCE
-        shell: bash
-        run: |
-          REPO="juce-framework/JUCE.git"
-          git clone --depth 1 --branch 8.0.4 "https://github.com{REPO}"
       - name: Configure CMake
         run: cmake -B build -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
       - name: Build VST3
