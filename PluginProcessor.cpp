@@ -663,7 +663,7 @@ metaArgs.add("before_dl:%(description)s");
 metaArgs.add(descFile.getFullPathName());
 metaArgs.add(url);
 juce::String metaOut;
-runProcessWithLiveTimer(metaArgs, metaOut, & { updateTimerStatus("Pobieranie..."); });
+runProcessWithLiveTimer(metaArgs, metaOut, [&](double) { updateTimerStatus("Pobieranie..."); });
 juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
 juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
 auto bpm = extractBpmFromText(titleText, descText);
@@ -695,7 +695,7 @@ dlArgs.add("-o");
 dlArgs.add(tempOutTemplate);
 dlArgs.add(url);
 juce::String dlOut;
-int exitCode = runProcessWithLiveTimer(dlArgs, dlOut, & { updateTimerStatus("Pobieranie..."); });
+int exitCode = runProcessWithLiveTimer(dlArgs, dlOut, [&](double) { updateTimerStatus("Pobieranie..."); });
 auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 if (exitCode != 0 || wavFiles.isEmpty())
 {
