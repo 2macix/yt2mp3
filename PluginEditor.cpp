@@ -21,7 +21,6 @@ YouTubeToTrackAudioProcessorEditor::YouTubeToTrackAudioProcessorEditor(YouTubeTo
     addAndMakeVisible(urlEditor);
 
     actionButton.setButtonText("POBIERZ");
-    actionButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     actionButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff7c5cff));
     actionButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff6546e8));
     actionButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
@@ -69,24 +68,9 @@ void YouTubeToTrackAudioProcessorEditor::timerCallback()
         spinnerPhase += 0.14f;
 
     if (cachedState.isReady && cachedState.readyFile.existsAsFile())
-        pulsePhase += 0.09f;
+        pulsePhase += 0.10f;
     else
         pulsePhase = 0.0f;
-
-    auto mousePos = getMouseXYRelative();
-    bool canDrag = cachedState.isReady && cachedState.readyFile.existsAsFile();
-    bool nowHover = canDrag && dragZoneBounds.contains(mousePos);
-
-    if (nowHover != isHoveringDragZone)
-    {
-        isHoveringDragZone = nowHover;
-        setMouseCursor(isHoveringDragZone ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
-    }
-    else if (!canDrag && isHoveringDragZone)
-    {
-        isHoveringDragZone = false;
-        setMouseCursor(juce::MouseCursor::NormalCursor);
-    }
 
     repaint();
 }
@@ -105,7 +89,7 @@ void YouTubeToTrackAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(juce::Colours::white);
     g.setFont(juce::FontOptions(18.0f, juce::Font::bold));
-    g.drawText("YOUTUBE TO TRACK", 22, 16, 260, 24, juce::Justification::left);
+    g.drawText("YOUTUBE ZAPIERDALACZ", 22, 16, 320, 24, juce::Justification::left);
 
     g.setColour(juce::Colour(0xff7f859c));
     g.setFont(juce::FontOptions(11.5f));
@@ -157,21 +141,18 @@ void YouTubeToTrackAudioProcessorEditor::paint(juce::Graphics& g)
         float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
         float hoverBoost = isHoveringDragZone ? 0.14f : 0.0f;
 
-        auto fillCol = juce::Colour(0xff152b24).brighter(pulse * 0.12f + hoverBoost);
-        auto borderCol = juce::Colour(0xff26d07c).withAlpha(0.55f + 0.45f * pulse);
-
-        g.setColour(juce::Colour(0xff26d07c).withAlpha(0.08f + 0.08f * pulse));
-        g.fillRoundedRectangle(dzFloat.expanded(2.0f), 11.5f);
+        auto fillCol = juce::Colour(0xff152b24).brighter(pulse * 0.18f + hoverBoost);
+        auto borderCol = juce::Colour(0xff26d07c).withAlpha(0.55f + pulse * 0.45f);
+        float borderThickness = isHoveringDragZone ? 2.2f : (1.3f + pulse * 0.7f);
 
         g.setColour(fillCol);
         g.fillRoundedRectangle(dzFloat, 10.0f);
-
         g.setColour(borderCol);
-        g.drawRoundedRectangle(dzFloat, 10.0f, isHoveringDragZone ? 2.0f : 1.5f);
+        g.drawRoundedRectangle(dzFloat, 10.0f, borderThickness);
 
         g.setColour(juce::Colour(0xff26d07c));
         g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-        g.drawText("ZLAP I PRZECIAGNIJ DO DAW:", dragZoneBounds.getX() + 14, dragZoneBounds.getY() + 10, dragZoneBounds.getWidth() - 28, 16, juce::Justification::left);
+        g.drawText("ZLAP I PRZECIAGNIJ DO FL STUDIO / DAW:", dragZoneBounds.getX() + 14, dragZoneBounds.getY() + 10, dragZoneBounds.getWidth() - 28, 16, juce::Justification::left);
 
         g.setColour(juce::Colours::white);
         g.setFont(juce::FontOptions(13.5f, juce::Font::bold));
@@ -202,14 +183,17 @@ void YouTubeToTrackAudioProcessorEditor::resized()
 
 void YouTubeToTrackAudioProcessorEditor::mouseMove(const juce::MouseEvent& e)
 {
-    bool canDrag = cachedState.isReady && cachedState.readyFile.existsAsFile();
-    bool nowHover = canDrag && dragZoneBounds.contains(e.getPosition());
-    if (nowHover != isHoveringDragZone)
+    bool over = dragZoneBounds.contains(e.getPosition());
+    if (over != isHoveringDragZone)
     {
-        isHoveringDragZone = nowHover;
-        setMouseCursor(isHoveringDragZone ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+        isHoveringDragZone = over;
         repaint();
     }
+
+    if (over && cachedState.isReady && cachedState.readyFile.existsAsFile())
+        setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+    else
+        setMouseCursor(juce::MouseCursor::NormalCursor);
 }
 
 void YouTubeToTrackAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
@@ -217,9 +201,9 @@ void YouTubeToTrackAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
     if (isHoveringDragZone)
     {
         isHoveringDragZone = false;
-        setMouseCursor(juce::MouseCursor::NormalCursor);
         repaint();
     }
+    setMouseCursor(juce::MouseCursor::NormalCursor);
 }
 
 void YouTubeToTrackAudioProcessorEditor::mouseDrag(const juce::MouseEvent& e)
