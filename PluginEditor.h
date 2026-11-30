@@ -5,6 +5,7 @@
 #include "PluginProcessor.h"
 
 class YouTubeToTrackAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                           public juce::DragAndDropContainer,
                                            private juce::Timer
 {
 public:
@@ -13,20 +14,19 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
-    void mouseDrag(const juce::MouseEvent&) override;
-    void mouseMove(const juce::MouseEvent&) override;
-    void mouseExit(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseMove(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
 
 private:
     void timerCallback() override;
     void triggerDownloadFromInput();
 
     YouTubeToTrackAudioProcessor& audioProcessor;
+    YouTubeToTrackAudioProcessor::StateSnapshot cachedState;
 
     juce::TextEditor urlEditor;
     juce::TextButton actionButton;
-
-    YouTubeToTrackAudioProcessor::StateSnapshot cachedState;
     juce::Rectangle<int> dragZoneBounds;
 
     float spinnerPhase = 0.0f;
