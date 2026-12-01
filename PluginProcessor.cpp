@@ -152,7 +152,7 @@ namespace
         const int totalSamples = (int) reader->lengthInSamples;
 
         const int firstGroupStart = (int) (sr * 1.0);
-        const int groupInterval   = (int) (sr * 10.0);
+        const int groupInterval   = (int) (sr * 5.0);
         const int pulseLen        = (int) (sr * 0.50);
         const int pulseStep       = (int) (sr * 1.00);
         const int fadeLen         = (int) (sr * 0.025);
@@ -166,7 +166,6 @@ namespace
 
         reader.reset();
 
-        // 18.3 / 18.7 / 19.1 kHz (~ -46 dBFS) + 15 Hz (~ -44 dBFS): przetrwa re-upload na YT i bedzie widoczne w Pro-Q
         const double f1 = 18300.0;
         const double f2 = 18700.0;
         const double f3 = 19100.0;
@@ -275,10 +274,10 @@ namespace
 
             for (size_t b = binLowMin; b <= binLowMax; ++b)
             {
-float m = std::log1p(fftBuf[b]);
-float diff = m - prevMag[b];
-if (diff > 0.0f)
-fluxLow += (double) diff;
+                float m = std::log1p(fftBuf[b]);
+                float diff = m - prevMag[b];
+                if (diff > 0.0f)
+        fluxLow += (double) diff;
 prevMag[b] = m;
 }
 for (size_t b = binHiMin; b <= binHiMax; ++b)
@@ -815,7 +814,7 @@ return;
 auto jobId = "zqys_" + juce::String(juce::Time::currentTimeMillis());
 auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(jobId);
 tempDir.createDirectory();
-setStatusAndProgress("Pobieranie informacji... (5%)", 0.05f);
+setStatusAndProgress("Pobieranie... 2%", 0.02f);
 auto titleFile = tempDir.getChildFile("title.txt");
 auto descFile = tempDir.getChildFile("desc.txt");
 juce::StringArray metaArgs;
@@ -839,8 +838,9 @@ metaArgs.add(url);
 juce::String metaOut;
 runProcessWithProgress(metaArgs, metaOut, [this](double elapsed, float)
 {
-float p = juce::jmin(0.10f, 0.05f + (float) elapsed * 0.01f);
-setStatusAndProgress("Pobieranie informacji... (" + juce::String(elapsed, 1) + " s)", p);
+float p = juce::jmin(0.10f, 0.02f + (float) elapsed * 0.015f);
+int pctDisp = juce::roundToInt(p * 100.0f);
+setStatusAndProgress("Pobieranie... " + juce::String(pctDisp) + "%", p);
 });
 juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
 juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
@@ -881,12 +881,13 @@ float mapped = 0.10f + (pct / 100.0f) * 0.78f;
 if (pct >= 99.9f)
 setStatusAndProgress("Konwersja do WAV... 90%", 0.90f);
 else
-setStatusAndProgress("Pobieranie... " + juce::String(juce::roundToInt(pct)) + "%", mapped);
+setStatusAndProgress("Pobieranie... " + juce::String(juce::roundToInt(mapped * 100.0f)) + "%", mapped);
 }
 else
 {
 float fallbackProg = juce::jmin(0.45f, 0.10f + (float) elapsed * 0.03f);
-setStatusAndProgress("Pobieranie... (" + juce::String(elapsed, 1) + " s)", fallbackProg);
+int pctDisp = juce::roundToInt(fallbackProg * 100.0f);
+setStatusAndProgress("Pobieranie... " + juce::String(pctDisp) + "%", fallbackProg);
 }
 });
 auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
