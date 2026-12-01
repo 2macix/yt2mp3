@@ -273,7 +273,7 @@ namespace
         return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
     }
 
-            void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+             void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -350,26 +350,31 @@ namespace
                << "        hpcp_mid.put(semi, hpcp_mid.item(semi) + w * float(mid_mean.item(b)))\n"
                << "    hpcp_bass = hpcp_bass / (np.max(hpcp_bass) + 1e-8)\n"
                << "    hpcp_mid = hpcp_mid / (np.max(hpcp_mid) + 1e-8)\n"
-               << "    hpcp_all = 0.55 * hpcp_mid + 0.45 * hpcp_bass\n"
-               << "    hpcp_all = hpcp_all / (np.sum(hpcp_all) + 1e-8)\n"
-               << "    maj_steps = (0, 2, 4, 5, 7, 9, 11)\n"
-               << "    out_steps = (1, 3, 6, 8, 10)\n"
+               << "    hpcp_mid = np.maximum(0.0, hpcp_mid - 0.22 * np.roll(hpcp_bass, 7))\n"
+               << "    hpcp_mid = hpcp_mid / (np.max(hpcp_mid) + 1e-8)\n"
+               << "    hpcp = 0.58 * hpcp_mid + 0.42 * hpcp_bass\n"
+               << "    shaath_maj = np.array((6.6, 2.0, 3.5, 2.1, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4))\n"
+               << "    shaath_min = np.array((6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.1, 4.0, 2.7, 4.3, 3.2))\n"
                << "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
                << "    best_score = -1e9\n"
                << "    best_key = ''\n"
-               << "    for maj_r in range(12):\n"
-               << "        in_sum = sum(float(hpcp_all.item((maj_r + s) % 12)) for s in maj_steps)\n"
-               << "        out_sum = sum(float(hpcp_all.item((maj_r + s) % 12)) for s in out_steps)\n"
-               << "        scale_fit = in_sum - 1.25 * out_sum\n"
-               << "        min_r = (maj_r + 9) % 12\n"
-               << "        sc_maj = scale_fit + 0.34 * float(hpcp_bass.item(maj_r)) + 0.10 * float(hpcp_mid.item(maj_r))\n"
+               << "    for i in range(12):\n"
+               << "        b_root = float(hpcp_bass.item(i))\n"
+               << "        b_sub = float(hpcp_bass.item((i + 5) % 12))\n"
+               << "        m3 = float(hpcp_mid.item((i + 4) % 12))\n"
+               << "        b3 = float(hpcp_mid.item((i + 3) % 12))\n"
+               << "        m6 = float(hpcp_mid.item((i + 9) % 12))\n"
+               << "        b6 = float(hpcp_mid.item((i + 8) % 12))\n"
+               << "        r_maj = float(np.corrcoef(hpcp, np.roll(shaath_maj, i)).item(1))\n"
+               << "        r_min = float(np.corrcoef(hpcp, np.roll(shaath_min, i)).item(1))\n"
+               << "        sc_maj = r_maj + 0.26 * b_root - 0.20 * b_sub + 0.14 * (m3 - b3) + 0.08 * (m6 - b6)\n"
                << "        if sc_maj > best_score:\n"
                << "            best_score = sc_maj\n"
-               << "            best_key = notes.__getitem__(maj_r)\n"
-               << "        sc_min = scale_fit + 0.34 * float(hpcp_bass.item(min_r)) + 0.10 * float(hpcp_mid.item(min_r)) + 0.03\n"
+               << "            best_key = notes.__getitem__(i)\n"
+               << "        sc_min = r_min + 0.26 * b_root - 0.20 * b_sub + 0.14 * (b3 - m3) + 0.08 * (b6 - m6) + 0.02\n"
                << "        if sc_min > best_score:\n"
                << "            best_score = sc_min\n"
-               << "            best_key = notes.__getitem__(min_r) + 'm'\n"
+               << "            best_key = notes.__getitem__(i) + 'm'\n"
                << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
                << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
                << "except Exception:\n"
@@ -377,7 +382,6 @@ namespace
 
         scriptFile.replaceWithText(script);
     }
-
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
 const std::function<void(double)>& onTick = nullptr)
 {
