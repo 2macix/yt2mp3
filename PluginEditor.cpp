@@ -101,7 +101,7 @@ ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYt
     urlInput.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff2a2e3f));
     urlInput.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff7c5cff));
     urlInput.setFont(juce::Font(juce::FontOptions(14.0f)));
-    urlInput.setBorder(juce::BorderSize<int>(8, 12, 8, 12));
+    urlInput.setBorder(juce::BorderSize(8, 12, 8, 12));
     urlInput.onReturnKey = [this] { triggerDownload(); };
     urlInput.onTextChange = [this]
     {
@@ -178,8 +178,8 @@ void ZaqrwiaczYtScAudioProcessorEditor::timerCallback()
     if (cachedState.isReady)
     {
         pulsePhase += 0.14f;
-        if (pulsePhase > juce::MathConstants<float>::twoPi)
-            pulsePhase -= juce::MathConstants<float>::twoPi;
+        if (pulsePhase > 6.2831853f)
+            pulsePhase -= 6.2831853f;
     }
     else
     {
@@ -211,7 +211,7 @@ void ZaqrwiaczYtScAudioProcessorEditor::paint(juce::Graphics& g)
                                    : (cachedState.isReady ? juce::Colour(0xff10b981) : juce::Colour(0xff4b5563)));
     g.fillEllipse((float) (getWidth() - 32), 22.0f, 10.0f, 10.0f);
 
-    auto metaCard = juce::Rectangle<float>(20.0f, 118.0f, (float) (getWidth() - 40), 74.0f);
+    juce::Rectangle<float> metaCard(20.0f, 118.0f, (float) (getWidth() - 40), 74.0f);
     g.setColour(juce::Colour(0xff161822));
     g.fillRoundedRectangle(metaCard, 10.0f);
     g.setColour(juce::Colour(0xff262a3a));
@@ -265,7 +265,7 @@ void ZaqrwiaczYtScAudioProcessorEditor::paint(juce::Graphics& g)
                    dragAreaBounds.reduced(14, 0).withTrimmedBottom(20),
                    juce::Justification::centred, true);
 
-g.setColour(juce::Colour(0xff6ee7b7));
+        g.setColour(juce::Colour(0xff6ee7b7));
 g.setFont(juce::Font(juce::FontOptions(11.5f)));
 g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
 dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
@@ -310,7 +310,7 @@ void ZaqrwiaczYtScAudioProcessorEditor::resized()
 {
 urlInput.setBounds(20, 66, getWidth() - 138, 38);
 downloadButton.setBounds(getWidth() - 108, 66, 88, 38);
-dragAreaBounds = juce::Rectangle(20, 206, getWidth() - 40, 74);
+dragAreaBounds.setBounds(20, 206, getWidth() - 40, 74);
 }
 void ZaqrwiaczYtScAudioProcessorEditor::mouseDown(const juce::MouseEvent&)
 {
@@ -327,7 +327,7 @@ if (cachedState.isReady && cachedState.readyFile.existsAsFile()
 dragStartedInGesture = true;
 juce::StringArray files;
 files.add(cachedState.readyFile.getFullPathName());
-performExternalDragDropOfFiles(files, false);
+juce::DragAndDropContainer::performExternalDragDropOfFiles(files, false, this);
 }
 }
 void ZaqrwiaczYtScAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
