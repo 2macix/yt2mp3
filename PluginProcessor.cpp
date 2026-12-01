@@ -868,35 +868,6 @@ tempDir.createDirectory();
 setStatusAndProgress("Pobieranie... 2%", 0.02f);
 auto titleFile = tempDir.getChildFile("title.txt");
 auto descFile = tempDir.getChildFile("desc.txt");
-juce::StringArray metaArgs;
-metaArgs.add(ytdlp.getFullPathName());
-metaArgs.add("--no-playlist");
-metaArgs.add("--skip-download");
-metaArgs.add("--encoding");
-metaArgs.add("utf-8");
-if (deno.existsAsFile())
-{
-metaArgs.add("--js-runtimes");
-metaArgs.add("deno:" + deno.getFullPathName());
-}
-metaArgs.add("--print-to-file");
-metaArgs.add("before_dl:%(title)s");
-metaArgs.add(titleFile.getFullPathName());
-metaArgs.add("--print-to-file");
-metaArgs.add("before_dl:%(description)s");
-metaArgs.add(descFile.getFullPathName());
-metaArgs.add(url);
-juce::String metaOut;
-runProcessWithProgress(metaArgs, metaOut, [this](double elapsed, float)
-{
-float p = juce::jmin(0.10f, 0.02f + (float) elapsed * 0.015f);
-int pctDisp = juce::roundToInt(p * 100.0f);
-setStatusAndProgress("Pobieranie... " + juce::String(pctDisp) + "%", p);
-});
-juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
-juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
-auto bpm = extractBpmFromText(titleText, descText);
-auto detune = extractDetuneFromText(titleText, descText);
 auto tempOutTemplate = tempDir.getChildFile("%(title)s.%(ext)s").getFullPathName();
 juce::StringArray dlArgs;
 dlArgs.add(ytdlp.getFullPathName());
@@ -905,6 +876,8 @@ dlArgs.add("--newline");
 dlArgs.add("--no-part");
 dlArgs.add("--force-overwrites");
 dlArgs.add("--windows-filenames");
+dlArgs.add("--encoding");
+dlArgs.add("utf-8");
 if (ffmpeg.existsAsFile())
 {
 dlArgs.add("--ffmpeg-location");
@@ -915,6 +888,12 @@ if (deno.existsAsFile())
 dlArgs.add("--js-runtimes");
 dlArgs.add("deno:" + deno.getFullPathName());
 }
+dlArgs.add("--print-to-file");
+dlArgs.add("before_dl:%(title)s");
+dlArgs.add(titleFile.getFullPathName());
+dlArgs.add("--print-to-file");
+dlArgs.add("before_dl:%(description)s");
+dlArgs.add(descFile.getFullPathName());
 dlArgs.add("-x");
 dlArgs.add("--audio-format");
 dlArgs.add("wav");
@@ -928,7 +907,7 @@ int exitCode = runProcessWithProgress(dlArgs, dlOut, [this](double elapsed, floa
 {
 if (pct >= 0.0f)
 {
-float mapped = 0.10f + (pct / 100.0f) * 0.78f;
+float mapped = 0.08f + (pct / 100.0f) * 0.80f;
 if (pct >= 99.9f)
 setStatusAndProgress("Konwersja do WAV... 90%", 0.90f);
 else
@@ -936,11 +915,15 @@ setStatusAndProgress("Pobieranie... " + juce::String(juce::roundToInt(mapped * 1
 }
 else
 {
-float fallbackProg = juce::jmin(0.45f, 0.10f + (float) elapsed * 0.03f);
+float fallbackProg = juce::jmin(0.35f, 0.02f + (float) elapsed * 0.04f);
 int pctDisp = juce::roundToInt(fallbackProg * 100.0f);
 setStatusAndProgress("Pobieranie... " + juce::String(pctDisp) + "%", fallbackProg);
 }
 });
+juce::String titleText = titleFile.existsAsFile() ? titleFile.loadFileAsString().trim() : juce::String();
+juce::String descText = descFile.existsAsFile() ? descFile.loadFileAsString().trim() : juce::String();
+auto bpm = extractBpmFromText(titleText, descText);
+auto detune = extractDetuneFromText(titleText, descText);
 auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 if (exitCode != 0 || wavFiles.isEmpty())
 {
