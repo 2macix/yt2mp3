@@ -15,7 +15,7 @@ jobs:
             artifact_name: Zaqrwiacz-YT-SC-Windows-Installer
             cmake_extra: ""
             upload_path: dist_win/Zaqrwiacz-YT-SC-Setup.exe
-          - os: macos-15
+          - os: macos-15-intel
             artifact_name: Zaqrwiacz-YT-SC-macOS-Installer
             cmake_extra: -DCMAKE_OSX_ARCHITECTURES="arm64"
             upload_path: dist_macos/Zaqrwiacz-YT-SC-Installer.pkg
