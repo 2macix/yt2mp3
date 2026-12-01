@@ -21,7 +21,7 @@ FetchContent_Declare(
 FetchContent_Declare(
     libkeyfinder
     GIT_REPOSITORY "https://${GH_HOST}/${KF_REPO}"
-    GIT_TAG v2.2.8
+    GIT_TAG 2.2.8
     GIT_SHALLOW TRUE
 )
 
@@ -30,15 +30,15 @@ FetchContent_MakeAvailable(juce)
 set(FFTW_SHIM_DIR "${CMAKE_CURRENT_BINARY_DIR}/fftw_shim")
 file(MAKE_DIRECTORY "${FFTW_SHIM_DIR}")
 
-file(WRITE "${FFTW_SHIM_DIR}/fftw3.h" [=[
+file(WRITE "${FFTW_SHIM_DIR}/fftw3.h" "
 #pragma once
 #include <stddef.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern \"C\" {
 #endif
 
-typedef double fftw_complex[2];
+typedef double fftw_complex;
 typedef struct fftw_plan_s* fftw_plan;
 
 #define FFTW_FORWARD (-1)
@@ -57,10 +57,10 @@ void fftw_cleanup(void);
 #ifdef __cplusplus
 }
 #endif
-]=])
+")
 
-file(WRITE "${FFTW_SHIM_DIR}/fftw_shim.cpp" [=[
-#include "fftw3.h"
+file(WRITE "${FFTW_SHIM_DIR}/fftw_shim.cpp" "
+#include \"fftw3.h\"
 #include <cmath>
 #include <cstdlib>
 #include <vector>
@@ -74,7 +74,7 @@ struct fftw_plan_s
     int sign;
 };
 
-extern "C" {
+extern \"C\" {
 
 fftw_plan fftw_plan_dft_1d(int n, fftw_complex* in, fftw_complex* out, int sign, unsigned)
 {
@@ -98,7 +98,7 @@ void fftw_execute(const fftw_plan p)
     {
         std::vector<std::complex<double>> a(static_cast<size_t>(N));
         for (int i = 0; i < N; ++i)
-            a[static_cast<size_t>(i)] = std::complex<double>(p->in[i][0], p->in[i][1]);
+            a.at(static_cast<size_t>(i)) = std::complex<double>(*(p->in + 2 * i), *(p->in + 2 * i + 1));
 
         int j = 0;
         for (int i = 1; i < N; ++i)
@@ -108,7 +108,7 @@ void fftw_execute(const fftw_plan p)
                 j ^= bit;
             j ^= bit;
             if (i < j)
-                std::swap(a[static_cast<size_t>(i)], a[static_cast<size_t>(j)]);
+                std::swap(a.at(static_cast<size_t>(i)), a.at(static_cast<size_t>(j)));
         }
 
         for (int len = 2; len <= N; len <<= 1)
@@ -120,10 +120,10 @@ void fftw_execute(const fftw_plan p)
                 std::complex<double> w(1.0, 0.0);
                 for (int k = 0; k < len / 2; ++k)
                 {
-                    auto u = a[static_cast<size_t>(i + k)];
-                    auto v = a[static_cast<size_t>(i + k + len / 2)] * w;
-                    a[static_cast<size_t>(i + k)] = u + v;
-                    a[static_cast<size_t>(i + k + len / 2)] = u - v;
+                    auto u = a.at(static_cast<size_t>(i + k));
+                    auto v = a.at(static_cast<size_t>(i + k + len / 2)) * w;
+                    a.at(static_cast<size_t>(i + k)) = u + v;
+                    a.at(static_cast<size_t>(i + k + len / 2)) = u - v;
                     w *= wlen;
                 }
             }
@@ -131,8 +131,8 @@ void fftw_execute(const fftw_plan p)
 
         for (int i = 0; i < N; ++i)
         {
-            p->out[i][0] = a[static_cast<size_t>(i)].real();
-            p->out[i][1] = a[static_cast<size_t>(i)].imag();
+            *(p->out + 2 * i) = a.at(static_cast<size_t>(i)).real();
+            *(p->out + 2 * i + 1) = a.at(static_cast<size_t>(i)).imag();
         }
     }
     else
@@ -144,13 +144,13 @@ void fftw_execute(const fftw_plan p)
             {
                 double ang = (p->sign < 0 ? -twoPi : twoPi) * static_cast<double>(k) * static_cast<double>(n) / static_cast<double>(N);
                 std::complex<double> w(std::cos(ang), std::sin(ang));
-                res[static_cast<size_t>(k)] += std::complex<double>(p->in[n][0], p->in[n][1]) * w;
+                res.at(static_cast<size_t>(k)) += std::complex<double>(*(p->in + 2 * n), *(p->in + 2 * n + 1)) * w;
             }
         }
         for (int k = 0; k < N; ++k)
         {
-            p->out[k][0] = res[static_cast<size_t>(k)].real();
-            p->out[k][1] = res[static_cast<size_t>(k)].imag();
+            *(p->out + 2 * k) = res.at(static_cast<size_t>(k)).real();
+            *(p->out + 2 * k + 1) = res.at(static_cast<size_t>(k)).imag();
         }
     }
 }
@@ -167,7 +167,7 @@ void* fftw_malloc(size_t n)
 
 fftw_complex* fftw_alloc_complex(size_t n)
 {
-    return static_cast<fftw_complex*>(std::malloc(sizeof(fftw_complex) * n));
+    return static_cast<fftw_complex*>(std::malloc(sizeof(double) * 2 * n));
 }
 
 void fftw_free(void* p)
@@ -180,7 +180,7 @@ void fftw_cleanup(void)
 }
 
 }
-]=])
+")
 
 add_library(fftw3 STATIC "${FFTW_SHIM_DIR}/fftw_shim.cpp")
 target_include_directories(fftw3 PUBLIC "${FFTW_SHIM_DIR}")
