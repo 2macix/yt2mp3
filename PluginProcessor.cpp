@@ -273,7 +273,7 @@ namespace
         return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
     }
 
-   void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+      void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -329,26 +329,44 @@ namespace
                << "    if len(y_trim) < sr * 4:\n"
                << "        y_trim = y_harm\n"
                << "    tuning = float(librosa.estimate_tuning(y=y_trim, sr=sr, bins_per_octave=36))\n"
-               << "    cqt = np.abs(librosa.cqt(y=y_trim, sr=sr, hop_length=2048, fmin=32.70319566, n_bins=216, bins_per_octave=36, tuning=tuning))\n"
-               << "    cqt_mean = np.mean(cqt, axis=1)\n"
-               << "    hpcp = np.zeros(12, dtype=np.float64)\n"
+               << "    cqt = np.abs(librosa.cqt(y=y_trim, sr=sr, hop_length=1024, fmin=32.70319566, n_bins=216, bins_per_octave=36, tuning=tuning))\n"
+               << "    cqt_norm = cqt / (np.max(cqt, axis=0, keepdims=True) + 1e-8)\n"
+               << "    cqt_mean = np.mean(cqt_norm, axis=1)\n"
+               << "    hpcp_bass = np.zeros(12, dtype=np.float64)\n"
+               << "    hpcp_mid = np.zeros(12, dtype=np.float64)\n"
                << "    for b in range(216):\n"
                << "        semi = (b // 3) % 12\n"
                << "        sub = b % 3\n"
-               << "        w = 1.0 if sub == 0 else 0.25\n"
-               << "        hpcp.put(semi, hpcp.item(semi) + w * float(cqt_mean.item(b)))\n"
-               << "    hpcp = hpcp / (np.max(hpcp) + 1e-8)\n"
-               << "    shaath_maj = np.array((6.6, 2.0, 3.5, 2.1, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4))\n"
-               << "    shaath_min = np.array((6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.1, 4.0, 2.7, 4.3, 3.2))\n"
+               << "        w = 1.0 if sub == 0 else 0.15\n"
+               << "        val = w * float(cqt_mean.item(b))\n"
+               << "        if b < 72:\n"
+               << "            if val > hpcp_bass.item(semi):\n"
+               << "                hpcp_bass.put(semi, val)\n"
+               << "        else:\n"
+               << "            hpcp_mid.put(semi, hpcp_mid.item(semi) + val)\n"
+               << "    hpcp_bass = hpcp_bass / (np.max(hpcp_bass) + 1e-8)\n"
+               << "    hpcp_mid = hpcp_mid / (np.max(hpcp_mid) + 1e-8)\n"
+               << "    hpcp = 0.65 * hpcp_mid + 0.35 * hpcp_bass\n"
+               << "    hpcp = hpcp / (np.sum(hpcp) + 1e-8)\n"
+               << "    maj_steps = (0, 2, 4, 5, 7, 9, 11)\n"
+               << "    out_steps = (1, 3, 6, 8, 10)\n"
+               << "    best_maj_root = 0\n"
+               << "    best_scale_score = -1e9\n"
+               << "    for r in range(12):\n"
+               << "        in_sum = sum(float(hpcp.item((r + s) % 12)) for s in maj_steps)\n"
+               << "        out_sum = sum(float(hpcp.item((r + s) % 12)) for s in out_steps)\n"
+               << "        sc = in_sum - 1.35 * out_sum\n"
+               << "        if sc > best_scale_score:\n"
+               << "            best_scale_score = sc\n"
+               << "            best_maj_root = r\n"
+               << "    min_root = (best_maj_root + 9) % 12\n"
                << "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
-               << "    best_score, best_key = -1e9, ''\n"
-               << "    for i, note in enumerate(notes):\n"
-               << "        sm = float(np.corrcoef(hpcp, np.roll(shaath_maj, i)).item(1))\n"
-               << "        if sm > best_score:\n"
-               << "            best_score, best_key = sm, note\n"
-               << "        sn = float(np.corrcoef(hpcp, np.roll(shaath_min, i)).item(1))\n"
-               << "        if sn > best_score:\n"
-               << "            best_score, best_key = sn, note + 'm'\n"
+               << "    maj_score = float(hpcp_bass.item(best_maj_root)) + 0.5 * float(hpcp_mid.item(best_maj_root))\n"
+               << "    min_score = float(hpcp_bass.item(min_root)) + 0.5 * float(hpcp_mid.item(min_root)) + 0.08\n"
+               << "    if min_score >= maj_score:\n"
+               << "        best_key = notes.__getitem__(min_root) + 'm'\n"
+               << "    else:\n"
+               << "        best_key = notes.__getitem__(best_maj_root)\n"
                << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
                << "    open(res_path, 'w', encoding='utf-8').write(out_txt)\n"
                << "except Exception:\n"
@@ -356,6 +374,7 @@ namespace
 
         scriptFile.replaceWithText(script);
     }
+
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
 const std::function<void(double)>& onTick = nullptr)
 {
