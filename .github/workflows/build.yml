@@ -55,8 +55,11 @@ jobs:
           ArchitecturesInstallIn64BitMode=x64compatible
           PrivilegesRequired=admin
 
+          [InstallDelete]
+          Type: filesandordirs; Name: "{app}\Zaqrwiacz YT-SC.vst3"
+
           [Files]
-          Source: "$vstFull\*"; DestDir: "{app}\Zaqrwiacz YT-SC.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
+          Source: "$vstFull\*"; DestDir: "{app}\Zaqrwiacz YT-SC.vst3"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
           "@
           Set-Content -Path "installer.iss" -Value $iss -Encoding UTF8
           iscc "installer.iss"
