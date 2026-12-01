@@ -1,3 +1,394 @@
+#include "PluginEditor.h"
+#include <cmath>
+
+namespace
+{
+    bool isSupportedAudioFile(const juce::String& path)
+    {
+        auto ext = juce::File(path).getFileExtension().toLowerCase();
+        return ext == ".wav" || ext == ".mp3" || ext == ".flac" || ext == ".aiff" || ext == ".aif" || ext == ".m4a" || ext == ".ogg";
+    }
+
+    int noteNameToPitchClass(const juce::String& note)
+    {
+        auto n = note.trim();
+        if (n == "C") return 0;
+        if (n == "C#" || n == "Db") return 1;
+        if (n == "D") return 2;
+        if (n == "D#" || n == "Eb") return 3;
+        if (n == "E") return 4;
+        if (n == "F") return 5;
+        if (n == "F#" || n == "Gb") return 6;
+        if (n == "G") return 7;
+        if (n == "G#" || n == "Ab") return 8;
+        if (n == "A") return 9;
+        if (n == "A#" || n == "Bb") return 10;
+        if (n == "B") return 11;
+        return -1;
+    }
+
+    juce::String pitchClassToNoteName(int pc)
+    {
+        int idx = ((pc % 12) + 12) % 12;
+        switch (idx)
+        {
+            case 0:  return "C";
+            case 1:  return "C#";
+            case 2:  return "D";
+            case 3:  return "Eb";
+            case 4:  return "E";
+            case 5:  return "F";
+            case 6:  return "F#";
+            case 7:  return "G";
+            case 8:  return "Ab";
+            case 9:  return "A";
+            case 10: return "Bb";
+            case 11: return "B";
+            default: return "C";
+        }
+    }
+
+    juce::String formatKeyForDisplay(const juce::String& rawKey)
+    {
+        auto k = rawKey.trim();
+        if (k.isEmpty() || k == "-")
+            return k;
+
+        juce::String suffix;
+        int parenIdx = k.indexOf("(");
+        if (parenIdx > 0)
+        {
+            suffix = " " + k.substring(parenIdx).trim();
+            k = k.substring(0, parenIdx).trim();
+        }
+
+        if (k == "x")
+            return k + suffix;
+
+        bool isMinor = k.endsWithChar('m');
+        auto rootStr = isMinor ? k.dropLastCharacters(1) : k;
+        int pc = noteNameToPitchClass(rootStr);
+
+        if (pc < 0)
+            return (isMinor ? (rootStr + " minor") : (rootStr + " major")) + suffix;
+
+        if (isMinor)
+        {
+            auto relMajor = pitchClassToNoteName(pc + 3);
+            return rootStr + " minor / " + relMajor + " major" + suffix;
+        }
+        else
+        {
+            auto relMinor = pitchClassToNoteName(pc + 9);
+            return relMinor + " minor / " + rootStr + " major" + suffix;
+        }
+    }
+}
+
+ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYtScAudioProcessor& p)
+    : AudioProcessorEditor(&p), audioProcessor(p)
+{
+    setSize(480, 340);
+
+    urlInput.setMultiLine(false);
+    urlInput.setReturnKeyStartsNewLine(false);
+    urlInput.setScrollbarsShown(false);
+    urlInput.setCaretVisible(true);
+    urlInput.setPopupMenuEnabled(true);
+    urlInput.setTextToShowWhenEmpty("Wklej link z YouTube lub SoundCloud (https://...)", juce::Colour(0xff6b7280));
+    urlInput.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff161822));
+    urlInput.setColour(juce::TextEditor::textColourId, juce::Colours::white);
+    urlInput.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff2a2e3f));
+    urlInput.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff7c5cff));
+    urlInput.setFont(juce::Font(juce::FontOptions(14.0f)));
+    urlInput.setBorder(juce::BorderSize<int>(8, 12, 8, 12));
+    urlInput.onReturnKey = [this] { triggerDownload(); };
+    urlInput.onTextChange = [this]
+    {
+        auto txt = urlInput.getText().trim();
+        if (!cachedState.isBusy && (txt.startsWithIgnoreCase("http://") || txt.startsWithIgnoreCase("https://")))
+            triggerDownload();
+    };
+    addAndMakeVisible(urlInput);
+
+    downloadButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff7c5cff));
+    downloadButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff6544eb));
+    downloadButton.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+    downloadButton.setColour(juce::TextButton::textColourOnId, juce::Colour(0xff9ca3af));
+    downloadButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    downloadButton.onClick = [this] { triggerDownload(); };
+    addAndMakeVisible(downloadButton);
+
+    auto clip = juce::SystemClipboard::getTextFromClipboard().trim();
+    if (clip.startsWithIgnoreCase("http://") || clip.startsWithIgnoreCase("https://"))
+        urlInput.setText(clip, false);
+
+    cachedState = audioProcessor.getStateSnapshot();
+    startTimer(35);
+}
+
+ZaqrwiaczYtScAudioProcessorEditor::~ZaqrwiaczYtScAudioProcessorEditor()
+{
+    stopTimer();
+}
+
+void ZaqrwiaczYtScAudioProcessorEditor::triggerDownload()
+{
+    if (cachedState.isBusy)
+        return;
+
+    auto url = urlInput.getText().trim();
+    if (url.isEmpty())
+    {
+        auto clip = juce::SystemClipboard::getTextFromClipboard().trim();
+        if (clip.startsWithIgnoreCase("http://") || clip.startsWithIgnoreCase("https://"))
+        {
+            url = clip;
+            urlInput.setText(url, false);
+        }
+    }
+
+    displayedProgress = 0.0f;
+    audioProcessor.startDownload(url);
+}
+
+void ZaqrwiaczYtScAudioProcessorEditor::timerCallback()
+{
+    cachedState = audioProcessor.getStateSnapshot();
+
+    downloadButton.setEnabled(!cachedState.isBusy);
+    downloadButton.setButtonText(cachedState.isBusy ? "PRACUJE..." : "POBIERZ");
+    downloadButton.setColour(juce::TextButton::buttonColourId,
+                             cachedState.isBusy ? juce::Colour(0xff2a2e3f) : juce::Colour(0xff7c5cff));
+    downloadButton.setMouseCursor(cachedState.isBusy ? juce::MouseCursor::NormalCursor
+                                                     : juce::MouseCursor::PointingHandCursor);
+
+    if (cachedState.isBusy)
+    {
+        if (cachedState.progress < displayedProgress)
+            displayedProgress = cachedState.progress;
+        else
+            displayedProgress += (cachedState.progress - displayedProgress) * 0.22f;
+    }
+    else
+    {
+        displayedProgress = cachedState.isReady ? 1.0f : 0.0f;
+    }
+
+    if (cachedState.isReady)
+    {
+        pulsePhase += 0.14f;
+        if (pulsePhase > juce::MathConstants<float>::twoPi)
+            pulsePhase -= juce::MathConstants<float>::twoPi;
+    }
+    else
+    {
+        pulsePhase = 0.0f;
+    }
+
+    repaint();
+}
+
+void ZaqrwiaczYtScAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    juce::ColourGradient bgGrad(juce::Colour(0xff12131c), 0.0f, 0.0f,
+                                juce::Colour(0xff0b0c12), 0.0f, (float) getHeight(), false);
+    g.setGradientFill(bgGrad);
+    g.fillAll();
+
+    g.setColour(juce::Colour(0xff7c5cff));
+    g.fillRect(0, 0, getWidth(), 3);
+
+    g.setColour(juce::Colours::white);
+    g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
+    g.drawText("ZAQRWIACZ YT/SC", 20, 14, 340, 24, juce::Justification::centredLeft);
+
+    g.setColour(juce::Colour(0xff8b92a8));
+    g.setFont(juce::Font(juce::FontOptions(11.5f)));
+    g.drawText("YouTube / SoundCloud -> WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
+
+    g.setColour(cachedState.isBusy ? juce::Colour(0xfff59e0b)
+                                   : (cachedState.isReady ? juce::Colour(0xff10b981) : juce::Colour(0xff4b5563)));
+    g.fillEllipse((float) (getWidth() - 32), 22.0f, 10.0f, 10.0f);
+
+    auto metaCard = juce::Rectangle<float>(20.0f, 118.0f, (float) (getWidth() - 40), 74.0f);
+    g.setColour(juce::Colour(0xff161822));
+    g.fillRoundedRectangle(metaCard, 10.0f);
+    g.setColour(juce::Colour(0xff262a3a));
+    g.drawRoundedRectangle(metaCard, 10.0f, 1.0f);
+
+    float splitX = 185.0f;
+    g.setColour(juce::Colour(0xff262a3a));
+    g.drawLine(splitX, 130.0f, splitX, 180.0f, 1.0f);
+
+    g.setColour(juce::Colour(0xff8b92a8));
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    g.drawText("TEMPO", 36, 126, 135, 16, juce::Justification::centredLeft);
+    g.drawText("TONACJA", (int) splitX + 16, 126, 240, 16, juce::Justification::centredLeft);
+
+    g.setColour(juce::Colours::white);
+    g.setFont(juce::Font(juce::FontOptions(17.5f, juce::Font::bold)));
+    g.drawText(cachedState.bpmText, 36, 148, 138, 28, juce::Justification::centredLeft);
+
+    auto keyDisplay = formatKeyForDisplay(cachedState.keyText);
+    g.setFont(juce::Font(juce::FontOptions(keyDisplay.length() > 18 ? 14.5f : 16.5f, juce::Font::bold)));
+    g.drawText(keyDisplay, (int) splitX + 16, 148, getWidth() - (int) splitX - 42, 28, juce::Justification::centredLeft, true);
+
+    auto dropRect = dragAreaBounds.toFloat();
+    float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
+
+    if (isFileDraggedOver)
+    {
+        g.setColour(juce::Colour(0xff7c5cff).withAlpha(0.24f));
+        g.fillRoundedRectangle(dropRect, 10.0f);
+        g.setColour(juce::Colour(0xff9d84ff));
+        g.drawRoundedRectangle(dropRect, 10.0f, 2.0f);
+
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+        g.drawText("Upusc plik audio aby sprawdzic Tempo i Tonacje", dragAreaBounds, juce::Justification::centred);
+    }
+    else if (cachedState.isReady && cachedState.readyFile.existsAsFile())
+    {
+        float bgAlpha = 0.14f + 0.16f * pulse + (isHoveringDragZone ? 0.08f : 0.0f);
+        float borderAlpha = 0.45f + 0.55f * pulse;
+
+        g.setColour(juce::Colour(0xff10b981).withAlpha(bgAlpha));
+        g.fillRoundedRectangle(dropRect, 10.0f);
+
+        g.setColour(juce::Colour(0xff10b981).withAlpha(borderAlpha));
+        g.drawRoundedRectangle(dropRect, 10.0f, isHoveringDragZone ? 2.4f : (1.4f + 1.0f * pulse));
+
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::bold)));
+        g.drawText(cachedState.readyFile.getFileName(),
+dragAreaBounds.reduced(14, 0).withTrimmedBottom(20),
+juce::Justification::centred, true);
+g.setColour(juce::Colour(0xff6ee7b7));
+g.setFont(juce::Font(juce::FontOptions(11.5f)));
+g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
+dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
+juce::Justification::centred);
+}
+else if (cachedState.isBusy)
+{
+g.setColour(juce::Colour(0xff161822));
+g.fillRoundedRectangle(dropRect, 10.0f);
+g.setColour(juce::Colour(0xff2a2e3f));
+g.drawRoundedRectangle(dropRect, 10.0f, 1.0f);
+g.setColour(juce::Colours::white);
+g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+g.drawText(cachedState.statusText,
+dragAreaBounds.reduced(16, 0).withTrimmedBottom(22),
+juce::Justification::centred, true);
+auto barBg = dropRect.reduced(22.0f, 0.0f).removeFromBottom(24.0f).withHeight(8.0f);
+g.setColour(juce::Colour(0xff262a3a));
+g.fillRoundedRectangle(barBg, 4.0f);
+float clamped = juce::jlimit(0.02f, 1.0f, displayedProgress);
+auto barFill = barBg.withWidth(barBg.getWidth() * clamped);
+juce::ColourGradient barGrad(juce::Colour(0xff7c5cff), barFill.getX(), barFill.getY(),
+juce::Colour(0xff10b981), barFill.getRight(), barFill.getY(), false);
+g.setGradientFill(barGrad);
+g.fillRoundedRectangle(barFill, 4.0f);
+}
+else
+{
+g.setColour(juce::Colour(0xff161822));
+g.fillRoundedRectangle(dropRect, 10.0f);
+g.setColour(juce::Colour(0xff262a3a));
+g.drawRoundedRectangle(dropRect, 10.0f, 1.0f);
+g.setColour(juce::Colour(0xff9ca3af));
+g.setFont(juce::Font(juce::FontOptions(13.0f)));
+g.drawText(cachedState.statusText, dragAreaBounds.reduced(12, 0), juce::Justification::centred);
+}
+g.setColour(juce::Colour(0xff4b5563));
+g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+g.drawText(juce::String::fromUTF8("FFsociety\xC2\xAE"), 20, getHeight() - 22, getWidth() - 40, 16, juce::Justification::centredRight);
+}
+void ZaqrwiaczYtScAudioProcessorEditor::resized()
+{
+urlInput.setBounds(20, 66, getWidth() - 138, 38);
+downloadButton.setBounds(getWidth() - 108, 66, 88, 38);
+dragAreaBounds = juce::Rectangle(20, 206, getWidth() - 40, 74);
+}
+void ZaqrwiaczYtScAudioProcessorEditor::mouseDown(const juce::MouseEvent&)
+{
+dragStartedInGesture = false;
+}
+void ZaqrwiaczYtScAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
+{
+if (dragStartedInGesture)
+return;
+if (cachedState.isReady && cachedState.readyFile.existsAsFile()
+&& dragAreaBounds.contains(event.getMouseDownPosition())
+&& event.getDistanceFromDragStart() > 4)
+{
+dragStartedInGesture = true;
+juce::StringArray files;
+files.add(cachedState.readyFile.getFullPathName());
+juce::DragAndDropContainer::performExternalDragDropOfFiles(files, false);
+}
+}
+void ZaqrwiaczYtScAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
+{
+dragStartedInGesture = false;
+}
+void ZaqrwiaczYtScAudioProcessorEditor::mouseMove(const juce::MouseEvent& event)
+{
+bool over = cachedState.isReady && cachedState.readyFile.existsAsFile() && dragAreaBounds.contains(event.getPosition());
+if (over != isHoveringDragZone)
+{
+isHoveringDragZone = over;
+setMouseCursor(over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+repaint();
+}
+}
+void ZaqrwiaczYtScAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
+{
+dragStartedInGesture = false;
+if (isHoveringDragZone)
+{
+isHoveringDragZone = false;
+setMouseCursor(juce::MouseCursor::NormalCursor);
+repaint();
+}
+}
+bool ZaqrwiaczYtScAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
+{
+for (const auto& f : files)
+if (isSupportedAudioFile(f))
+return true;
+return false;
+}
+void ZaqrwiaczYtScAudioProcessorEditor::fileDragEnter(const juce::StringArray&, int, int)
+{
+isFileDraggedOver = true;
+repaint();
+}
+void ZaqrwiaczYtScAudioProcessorEditor::fileDragExit(const juce::StringArray&)
+{
+isFileDraggedOver = false;
+repaint();
+}
+void ZaqrwiaczYtScAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
+{
+isFileDraggedOver = false;
+repaint();
+for (const auto& f : files)
+{
+if (isSupportedAudioFile(f))
+{
+audioProcessor.analyzeLocalFile(juce::File(f));
+break;
+}
+}
+}
+
+---
+
+### 2. Podmień `PluginProcessor.cpp` (poprawiony 512-bajtowy bufor dla paska postępu + znak widmowy `19.8/20.3/20.8 kHz`)
+
+```cpp
 #if defined(_WIN32) || defined(_WIN64)
  #ifndef NOMINMAX
   #define NOMINMAX
@@ -125,6 +516,99 @@ namespace
         }
     }
 
+    void injectSpectralWatermark(const juce::File& wavFile)
+    {
+        if (!wavFile.existsAsFile())
+            return;
+
+        juce::AudioFormatManager formatManager;
+        formatManager.registerBasicFormats();
+
+        std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(wavFile));
+        if (reader == nullptr || reader->sampleRate < 44100.0 || reader->lengthInSamples <= 0)
+            return;
+
+        const double sr = reader->sampleRate;
+        const int numCh = (int) reader->numChannels;
+        const int totalSamples = (int) reader->lengthInSamples;
+
+        const int firstGroupStart = (int) (sr * 1.0);
+        const int groupInterval   = (int) (sr * 10.0);
+        const int pulseLen        = (int) (sr * 0.50);
+        const int pulseStep       = (int) (sr * 1.00);
+        const int fadeLen         = (int) (sr * 0.025);
+
+        if (totalSamples < firstGroupStart + pulseLen)
+            return;
+
+        juce::AudioBuffer<float> buffer(numCh, totalSamples);
+        if (!reader->read(&buffer, 0, totalSamples, 0, true, true))
+            return;
+
+        reader.reset();
+
+        const double f1 = 19800.0;
+        const double f2 = 20300.0;
+        const double f3 = 20800.0;
+        const float amp = 0.0004f;
+        const double twoPi = 2.0 * juce::MathConstants<double>::pi;
+
+        for (int gStart = firstGroupStart; gStart < totalSamples; gStart += groupInterval)
+        {
+            for (int p = 0; p < 3; ++p)
+            {
+                int pStart = gStart + p * pulseStep;
+                if (pStart >= totalSamples)
+                    break;
+
+                int maxLen = juce::jmin(pulseLen, totalSamples - pStart);
+                for (int i = 0; i < maxLen; ++i)
+                {
+                    float env = 1.0f;
+                    if (i < fadeLen)
+                        env = (float) i / (float) fadeLen;
+                    else if (i > maxLen - fadeLen)
+                        env = (float) (maxLen - i) / (float) fadeLen;
+
+                    double t = (double) i / sr;
+                    double sig = std::sin(twoPi * f1 * t)
+                               + std::sin(twoPi * f2 * t)
+                               + std::sin(twoPi * f3 * t);
+
+                    float sampleVal = (float) sig * amp * env;
+                    int idx = pStart + i;
+
+                    for (int ch = 0; ch < numCh; ++ch)
+                    {
+                        float cur = buffer.getSample(ch, idx);
+                        buffer.setSample(ch, idx, juce::jlimit(-1.0f, 1.0f, cur + sampleVal));
+                    }
+                }
+            }
+        }
+
+        auto tmpOut = wavFile.getSiblingFile(wavFile.getFileNameWithoutExtension() + "_wm.wav");
+        tmpOut.deleteFile();
+
+        juce::WavAudioFormat wavFormat;
+        std::unique_ptr<juce::FileOutputStream> outStream(tmpOut.createOutputStream());
+        if (outStream != nullptr)
+        {
+            std::unique_ptr<juce::AudioFormatWriter> writer(
+                wavFormat.createWriterFor(outStream.get(), sr, (unsigned int) numCh, 16, {}, 0));
+
+            if (writer != nullptr)
+            {
+                outStream.release();
+                writer->writeFromAudioSampleBuffer(buffer, 0, totalSamples);
+                writer.reset();
+
+                wavFile.deleteFile();
+                tmpOut.moveFileTo(wavFile);
+            }
+        }
+    }
+
     int estimateBpmNativeCpp(const std::vector<float>& monoSamples, double sampleRate)
     {
         if (monoSamples.size() < (size_t) (sampleRate * 4.0) || sampleRate <= 0.0)
@@ -179,110 +663,91 @@ namespace
                 float m = std::log1p(fftBuf[b]);
                 float diff = m - prevMag[b];
                 if (diff > 0.0f)
-                    fluxHi += (double) diff;
-                prevMag[b] = m;
-            }
-
-            onsetEnv[f] = 0.60 * fluxLow + 0.40 * fluxHi;
-        }
-
-        double meanEnv = 0.0;
-        for (double v : onsetEnv)
-            meanEnv += v;
-        meanEnv /= (double) numFrames;
-
-        for (double& v : onsetEnv)
-            v -= meanEnv;
-
-        const double envRate = sampleRate / (double) hop;
-        const double twoPi = 2.0 * juce::MathConstants<double>::pi;
-
-        auto evalCombMag = [&](double bpm) -> double
-        {
-            double w1 = twoPi * (bpm / 60.0) / envRate;
-            double w05 = twoPi * (bpm / 120.0) / envRate;
-            double w2 = twoPi * (bpm / 30.0) / envRate;
-
-            double re1 = 0.0, im1 = 0.0;
-            double re05 = 0.0, im05 = 0.0;
-            double re2 = 0.0, im2 = 0.0;
-
-            for (size_t n = 0; n < numFrames; ++n)
-            {
-                double x = onsetEnv[n];
-                double dn = (double) n;
-                re1  += x * std::cos(w1 * dn);
-                im1  -= x * std::sin(w1 * dn);
-                re05 += x * std::cos(w05 * dn);
-                im05 -= x * std::sin(w05 * dn);
-                re2  += x * std::cos(w2 * dn);
-                im2  -= x * std::sin(w2 * dn);
-            }
-
-            double m1 = std::hypot(re1, im1);
-            double m05 = std::hypot(re05, im05);
-            double m2 = std::hypot(re2, im2);
-            double bias = (bpm >= 105.0 && bpm <= 178.0) ? 1.06 : 0.84;
-            return (1.35 * m1 + 0.80 * m05 + 0.55 * m2) * bias;
-        };
-
-        double bestScore = -1.0;
-        double bestBpm = 120.0;
-
-        for (double cand = 95.0; cand <= 196.0; cand += 0.25)
-        {
-            double sc = evalCombMag(cand);
-            if (sc > bestScore)
-            {
-                bestScore = sc;
-                bestBpm = cand;
-            }
-        }
-
-        double fineScore = -1.0;
-        double fineBpm = bestBpm;
-        for (double cand = bestBpm - 1.5; cand <= bestBpm + 1.5; cand += 0.02)
-        {
-            double sc = evalCombMag(cand);
-            if (sc > fineScore)
-            {
-                fineScore = sc;
-                fineBpm = cand;
-            }
-        }
-
-        if (fineBpm > 195.0)
-            fineBpm *= 0.5;
-
-        return juce::roundToInt(fineBpm);
-    }
-
-    AudioAnalysisResult analyzeAudioNative(const juce::File& audioFile)
-    {
-        AudioAnalysisResult res;
-        if (!audioFile.existsAsFile())
-            return res;
-
-        juce::AudioFormatManager formatManager;
-        formatManager.registerBasicFormats();
-
-        std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(audioFile));
-        if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
-            return res;
-
-        const double sr = reader->sampleRate;
-        const int numCh = (int) reader->numChannels;
-        const juce::int64 maxSamples = (juce::int64) (sr * 120.0);
-        const juce::int64 totalSamples = reader->lengthInSamples;
-        const juce::int64 samplesToRead = totalSamples < maxSamples ? totalSamples : maxSamples;
-        const juce::int64 startSample = totalSamples > samplesToRead ? (totalSamples - samplesToRead) / 5 : 0;
-
-        juce::AudioBuffer<float> buffer(numCh, (int) samplesToRead);
-        if (!reader->read(&buffer, 0, (int) samplesToRead, startSample, true, true))
-            return res;
-
-        std::vector<float> mono((size_t) samplesToRead, 0.0f);
-        for (int ch = 0; ch < numCh; ++ch)
+fluxHi += (double) diff;
+prevMag[b] = m;
+}
+onsetEnv[f] = 0.60 * fluxLow + 0.40 * fluxHi;
+}
+double meanEnv = 0.0;
+for (double v : onsetEnv)
+meanEnv += v;
+meanEnv /= (double) numFrames;
+for (double& v : onsetEnv)
+v -= meanEnv;
+const double envRate = sampleRate / (double) hop;
+const double twoPi = 2.0 * juce::MathConstants::pi;
+auto evalCombMag = [&](double bpm) -> double
+{
+double w1 = twoPi * (bpm / 60.0) / envRate;
+double w05 = twoPi * (bpm / 120.0) / envRate;
+double w2 = twoPi * (bpm / 30.0) / envRate;
+double re1 = 0.0, im1 = 0.0;
+double re05 = 0.0, im05 = 0.0;
+double re2 = 0.0, im2 = 0.0;
+for (size_t n = 0; n < numFrames; ++n)
+{
+double x = onsetEnv[n];
+double dn = (double) n;
+re1  += x * std::cos(w1 * dn);
+im1  -= x * std::sin(w1 * dn);
+re05 += x * std::cos(w05 * dn);
+im05 -= x * std::sin(w05 * dn);
+re2  += x * std::cos(w2 * dn);
+im2  -= x * std::sin(w2 * dn);
+}
+double m1 = std::hypot(re1, im1);
+double m05 = std::hypot(re05, im05);
+double m2 = std::hypot(re2, im2);
+double bias = (bpm >= 105.0 && bpm <= 178.0) ? 1.06 : 0.84;
+return (1.35 * m1 + 0.80 * m05 + 0.55 * m2) * bias;
+};
+double bestScore = -1.0;
+double bestBpm = 120.0;
+for (double cand = 95.0; cand <= 196.0; cand += 0.25)
+{
+double sc = evalCombMag(cand);
+if (sc > bestScore)
+{
+bestScore = sc;
+bestBpm = cand;
+}
+}
+double fineScore = -1.0;
+double fineBpm = bestBpm;
+for (double cand = bestBpm - 1.5; cand <= bestBpm + 1.5; cand += 0.02)
+{
+double sc = evalCombMag(cand);
+if (sc > fineScore)
+{
+fineScore = sc;
+fineBpm = cand;
+}
+}
+if (fineBpm > 195.0)
+fineBpm *= 0.5;
+return juce::roundToInt(fineBpm);
+}
+AudioAnalysisResult analyzeAudioNative(const juce::File& audioFile)
+{
+AudioAnalysisResult res;
+if (!audioFile.existsAsFile())
+return res;
+juce::AudioFormatManager formatManager;
+formatManager.registerBasicFormats();
+std::unique_ptrjuce::AudioFormatReader reader(formatManager.createReaderFor(audioFile));
+if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0)
+return res;
+const double sr = reader->sampleRate;
+const int numCh = (int) reader->numChannels;
+const juce::int64 maxSamples = (juce::int64) (sr * 120.0);
+const juce::int64 totalSamples = reader->lengthInSamples;
+const juce::int64 samplesToRead = totalSamples < maxSamples ? totalSamples : maxSamples;
+const juce::int64 startSample = totalSamples > samplesToRead ? (totalSamples - samplesToRead) / 5 : 0;
+juce::AudioBuffer buffer(numCh, (int) samplesToRead);
+if (!reader->read(&buffer, 0, (int) samplesToRead, startSample, true, true))
+return res;
+std::vector mono((size_t) samplesToRead, 0.0f);
+for (int ch = 0; ch < numCh; ++ch)
 {
 const float* src = buffer.getReadPointer(ch);
 for (juce::int64 i = 0; i < samplesToRead; ++i)
@@ -322,14 +787,14 @@ return -1;
 const double startSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
 float lastPct = -1.0f;
 juce::String lineBuffer;
-char buf[512];
+juce::HeapBlock buf(512);
 while (proc.isRunning())
 {
-int bytesRead = proc.readProcessOutput(buf, sizeof(buf) - 1);
+int bytesRead = proc.readProcessOutput(buf.getData(), 511);
 if (bytesRead > 0)
 {
 buf[bytesRead] = '\0';
-juce::String chunk = juce::String::fromUTF8(buf, bytesRead);
+juce::String chunk = juce::String::fromUTF8(buf.getData(), bytesRead);
 outputOut += chunk;
 lineBuffer += chunk;
 int nlPos = -1;
@@ -809,6 +1274,7 @@ return;
 }
 auto tempWav = wavFiles.getFirst();
 auto baseSanitizedTitle = tempWav.getFileNameWithoutExtension();
+injectSpectralWatermark(tempWav);
 setStatusAndProgress("Analiza tempa i tonacji... 95%", 0.95f);
 AudioAnalysisResult dsp = analyzeAudioNative(tempWav);
 juce::StringArray metaParts;
