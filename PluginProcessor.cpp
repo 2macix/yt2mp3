@@ -356,13 +356,14 @@ namespace
 << "        r_corr_min = float(np.corrcoef(cv, np.roll(prof_min, i)).item(1))\n"
 << "        root_b = float(c_sub.item(i))\n"
 << "        edge_b = float(b_edge.item(i))\n"
-<< "        fifth_m = float(c_mid.item((i + 7) % 12))\n"
+<< "        subdom_b = float(c_sub.item((i + 5) % 12))\n"
+<< "        subdom_edge = float(b_edge.item((i + 5) % 12))\n"
 << "        maj3 = float(c_mid.item((i + 4) % 12))\n"
 << "        min3 = float(c_mid.item((i + 3) % 12))\n"
-<< "        s_maj = r_corr_maj + 0.16 * root_b + 0.10 * edge_b + 0.06 * fifth_m + 0.08 * (maj3 - min3)\n"
+<< "        s_maj = r_corr_maj + 0.22 * root_b + 0.14 * edge_b - 0.22 * subdom_b - 0.14 * subdom_edge + 0.08 * (maj3 - min3)\n"
 << "        if s_maj > best_score:\n"
 << "            best_score, best_key = s_maj, note\n"
-<< "        s_min = r_corr_min + 0.16 * root_b + 0.10 * edge_b + 0.06 * fifth_m + 0.08 * (min3 - maj3) + 0.015\n"
+<< "        s_min = r_corr_min + 0.22 * root_b + 0.14 * edge_b - 0.22 * subdom_b - 0.14 * subdom_edge + 0.08 * (min3 - maj3) + 0.015\n"
 << "        if s_min > best_score:\n"
 << "            best_score, best_key = s_min, note + 'm'\n"
 << "    out_txt = f'BPM={round(bpm_val)}' + chr(10) + f'KEY={best_key}' + chr(10)\n"
@@ -790,7 +791,7 @@ dlArgs.add("-x");
 dlArgs.add("--audio-format");
 dlArgs.add("wav");
 dlArgs.add("--postprocessor-args");
-dlArgs.add("ExtractAudio:-acodec pcm_s24le -ar 48000");
+dlArgs.add("ExtractAudio:-acodec pcm_s16le -ar 48000");
 dlArgs.add("-o");
 dlArgs.add(tempOutTemplate);
 dlArgs.add(url);
