@@ -253,17 +253,24 @@ void fftw_cleanup(void)
 }
 ")
 
-add_library(fftw3 STATIC "${FFTW_SHIM_DIR}/fftw_shim.cpp")
-target_include_directories(fftw3 PUBLIC "${FFTW_SHIM_DIR}")
+if(MSVC)
+    set(FFTW_LIB_PATH "${CMAKE_CURRENT_BINARY_DIR}/Release/fftw3_shim.lib")
+else()
+    set(FFTW_LIB_PATH "${CMAKE_CURRENT_BINARY_DIR}/libfftw3_shim.a")
+endif()
+
+add_library(fftw3_shim STATIC "${FFTW_SHIM_DIR}/fftw_shim.cpp")
+target_include_directories(fftw3_shim PUBLIC "${FFTW_SHIM_DIR}")
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-set(FFTW3_LIBRARY "$<TARGET_FILE:fftw3>" CACHE STRING "" FORCE)
+set(FFTW3_LIBRARY "${FFTW_LIB_PATH}" CACHE FILEPATH "" FORCE)
 set(FFTW3_INCLUDE_DIR "${FFTW_SHIM_DIR}" CACHE PATH "" FORCE)
-set(FFTW3_LIBRARIES "$<TARGET_FILE:fftw3>" CACHE STRING "" FORCE)
+set(FFTW3_LIBRARIES "${FFTW_LIB_PATH}" CACHE STRING "" FORCE)
 set(FFTW3_INCLUDE_DIRS "${FFTW_SHIM_DIR}" CACHE PATH "" FORCE)
 
 FetchContent_MakeAvailable(libkeyfinder)
+add_dependencies(keyfinder fftw3_shim)
 
 juce_add_plugin(YouTubeZapierdalacz
     COMPANY_NAME "FFsociety"
@@ -305,7 +312,7 @@ target_link_libraries(YouTubeZapierdalacz
         juce::juce_audio_utils
         juce::juce_dsp
         keyfinder
-        fftw3
+        fftw3_shim
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
