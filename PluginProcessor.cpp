@@ -273,7 +273,7 @@ namespace
         return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
     }
 
-                void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+                   void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -331,28 +331,18 @@ namespace
                << "    tuning = float(librosa.estimate_tuning(y=y_trim, sr=sr, bins_per_octave=36))\n"
                << "    cqt = np.abs(librosa.cqt(y=y_trim, sr=sr, hop_length=1024, fmin=32.70319566, n_bins=216, bins_per_octave=36, tuning=tuning))\n"
                << "    f_energy = np.sum(cqt, axis=0)\n"
-               << "    onset_cqt = librosa.onset.onset_strength(y=y_trim, sr=sr, hop_length=1024)\n"
-               << "    min_len = min(len(f_energy), len(onset_cqt))\n"
-               << "    cqt = cqt.__getitem__((slice(None), slice(0, min_len)))\n"
-               << "    f_energy = f_energy.__getitem__(slice(0, min_len))\n"
-               << "    onset_w = onset_cqt.__getitem__(slice(0, min_len)) + 0.25\n"
-               << "    thresh = float(np.percentile(f_energy, 35))\n"
+               << "    thresh = float(np.percentile(f_energy, 30))\n"
                << "    active_mask = f_energy >= thresh\n"
-               << "    if np.any(active_mask):\n"
-               << "        cqt_act = np.compress(active_mask, cqt, axis=1)\n"
-               << "        w_act = np.compress(active_mask, onset_w)\n"
-               << "    else:\n"
-               << "        cqt_act = cqt\n"
-               << "        w_act = onset_w\n"
+               << "    cqt_act = np.compress(active_mask, cqt, axis=1) if np.any(active_mask) else cqt\n"
                << "    cqt_bass = cqt_act.__getitem__(slice(0, 72))\n"
                << "    cqt_mid = cqt_act.__getitem__(slice(72, 216))\n"
-               << "    bass_mean = np.average(cqt_bass, axis=1, weights=w_act)\n"
-               << "    mid_mean = np.average(cqt_mid, axis=1, weights=w_act)\n"
+               << "    bass_mean = np.mean(cqt_bass, axis=1)\n"
+               << "    mid_mean = np.mean(cqt_mid, axis=1)\n"
                << "    hpcp_bass = np.zeros(12, dtype=np.float64)\n"
                << "    hpcp_mid = np.zeros(12, dtype=np.float64)\n"
                << "    for b in range(72):\n"
                << "        semi = (b // 3) % 12\n"
-               << "        w = 1.0 if (b % 3) == 0 else 0.12\n"
+               << "        w = (1.35 if b < 36 else 1.0) * (1.0 if (b % 3) == 0 else 0.12)\n"
                << "        hpcp_bass.put(semi, hpcp_bass.item(semi) + w * float(bass_mean.item(b)))\n"
                << "    for b in range(144):\n"
                << "        semi = (b // 3) % 12\n"
@@ -378,11 +368,11 @@ namespace
                << "        b6 = float(hpcp_mid.item((i + 8) % 12))\n"
                << "        r_maj = float(np.corrcoef(hpcp, np.roll(shaath_maj, i)).item(1))\n"
                << "        r_min = float(np.corrcoef(hpcp, np.roll(shaath_min, i)).item(1))\n"
-               << "        sc_maj = r_maj + 0.28 * b_root - 0.22 * b_sub + 0.10 * maj2 + 0.14 * (m3 - b3) + 0.08 * (m6 - b6)\n"
+               << "        sc_maj = r_maj + 0.30 * b_root - 0.24 * b_sub + 0.16 * maj2 + 0.14 * (m3 - b3) + 0.08 * (m6 - b6)\n"
                << "        if sc_maj > best_score:\n"
                << "            best_score = sc_maj\n"
                << "            best_key = notes.__getitem__(i)\n"
-               << "        sc_min = r_min + 0.28 * b_root - 0.22 * b_sub + 0.10 * maj2 + 0.14 * (b3 - m3) + 0.08 * (b6 - m6) + 0.02\n"
+               << "        sc_min = r_min + 0.30 * b_root - 0.24 * b_sub + 0.16 * maj2 + 0.14 * (b3 - m3) + 0.08 * (b6 - m6) + 0.02\n"
                << "        if sc_min > best_score:\n"
                << "            best_score = sc_min\n"
                << "            best_key = notes.__getitem__(i) + 'm'\n"
@@ -393,6 +383,7 @@ namespace
 
         scriptFile.replaceWithText(script);
     }
+
 
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
 const std::function<void(double)>& onTick = nullptr)
