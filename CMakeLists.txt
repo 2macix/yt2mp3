@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(YouTubeZapierdalacz VERSION 1.0.0)
+project(ZaqrwiaczYtSc VERSION 1.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -272,7 +272,7 @@ set(FFTW3_INCLUDE_DIRS "${FFTW_SHIM_DIR}" CACHE PATH "" FORCE)
 FetchContent_MakeAvailable(libkeyfinder)
 add_dependencies(keyfinder fftw3_shim)
 
-juce_add_plugin(YouTubeZapierdalacz
+juce_add_plugin(ZaqrwiaczYtSc
     COMPANY_NAME "FFsociety"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -281,12 +281,12 @@ juce_add_plugin(YouTubeZapierdalacz
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE FFsc
-    PLUGIN_CODE Ytzp
+    PLUGIN_CODE Zqys
     FORMATS VST3
-    PRODUCT_NAME "YouTube Zapierdalacz"
+    PRODUCT_NAME "Zaqrwiacz YT/SC"
 )
 
-target_sources(YouTubeZapierdalacz
+target_sources(ZaqrwiaczYtSc
     PRIVATE
         PluginProcessor.cpp
         PluginProcessor.h
@@ -294,20 +294,20 @@ target_sources(YouTubeZapierdalacz
         PluginEditor.h
 )
 
-target_include_directories(YouTubeZapierdalacz
+target_include_directories(ZaqrwiaczYtSc
     PRIVATE
         "${libkeyfinder_SOURCE_DIR}/src"
         "${FFTW_SHIM_DIR}"
 )
 
-target_compile_definitions(YouTubeZapierdalacz
+target_compile_definitions(ZaqrwiaczYtSc
     PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0
 )
 
-target_link_libraries(YouTubeZapierdalacz
+target_link_libraries(ZaqrwiaczYtSc
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
