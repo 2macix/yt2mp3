@@ -283,7 +283,7 @@ juce_add_plugin(ZaqrwiaczYtSc
     PLUGIN_MANUFACTURER_CODE FFsc
     PLUGIN_CODE Zqys
     FORMATS VST3
-    PRODUCT_NAME "Zaqrwiacz YT/SC"
+    PRODUCT_NAME "Zaqrwiacz YT-SC"
 )
 
 target_sources(ZaqrwiaczYtSc
