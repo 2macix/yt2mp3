@@ -89,9 +89,18 @@ bool UrlTextEditor::keyPressed(const juce::KeyPress& key)
 {
     if (key.getModifiers().isCommandDown())
     {
+        if (key.isKeyCode(juce::KeyPress::backspaceKey))
+        {
+            moveCaretToStartOfLine(true);
+            insertTextAtCaret({});
+            return true;
+        }
+
         auto ch = juce::CharacterFunctions::toLowerCase((juce::juce_wchar) key.getKeyCode());
         if (ch == 'v')
         {
+            if (onBeforePaste)
+                onBeforePaste();
             paste();
             return true;
         }
@@ -114,10 +123,28 @@ bool UrlTextEditor::keyPressed(const juce::KeyPress& key)
     return juce::TextEditor::keyPressed(key);
 }
 
+void UrlTextEditor::performPopupMenuAction(int menuItemID)
+{
+    if (menuItemID == juce::StandardApplicationCommandIDs::paste && onBeforePaste)
+        onBeforePaste();
+
+    juce::TextEditor::performPopupMenuAction(menuItemID);
+}
+
 void UrlTextEditor::mouseDown(const juce::MouseEvent& event)
 {
+    if (auto* peer = getPeer())
+        peer->grabFocus();
     grabKeyboardFocus();
     juce::TextEditor::mouseDown(event);
+}
+
+void UrlTextEditor::mouseEnter(const juce::MouseEvent& event)
+{
+    if (auto* peer = getPeer())
+        peer->grabFocus();
+    grabKeyboardFocus();
+    juce::TextEditor::mouseEnter(event);
 }
 
 ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYtScAudioProcessor& p)
@@ -139,12 +166,22 @@ ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYt
     urlInput.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff7c5cff));
     urlInput.setFont(juce::Font(juce::FontOptions(14.0f)));
     urlInput.setBorder(juce::BorderSize(8, 12, 8, 12));
+    urlInput.onBeforePaste = [this] { justPasted = true; };
     urlInput.onReturnKey = [this] { triggerDownload(); };
     urlInput.onTextChange = [this]
     {
         auto txt = urlInput.getText().trim();
-        if (!cachedState.isBusy && (txt.startsWithIgnoreCase("http://") || txt.startsWithIgnoreCase("https://")))
+        int lenDiff = txt.length() - previousUrlText.length();
+        previousUrlText = txt;
+
+        bool wasPasteAction = justPasted || (lenDiff > 5);
+        justPasted = false;
+
+        if (wasPasteAction && !cachedState.isBusy
+            && (txt.startsWithIgnoreCase("http://") || txt.startsWithIgnoreCase("https://")))
+        {
             triggerDownload();
+        }
     };
     addAndMakeVisible(urlInput);
 
@@ -158,13 +195,12 @@ ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYt
 
     auto clip = juce::SystemClipboard::getTextFromClipboard().trim();
     if (clip.startsWithIgnoreCase("http://") || clip.startsWithIgnoreCase("https://"))
-        urlInput.setText(clip, false);
-
-    juce::MessageManager::callAsync([this]
     {
-        if (urlInput.isShowing())
-            urlInput.grabKeyboardFocus();
-    });
+        urlInput.setText(clip, false);
+        previousUrlText = clip;
+    }
+
+    juce::MessageManager::callAsync([this] { ensureUrlFocus(); });
 
     cachedState = audioProcessor.getStateSnapshot();
     startTimer(35);
@@ -175,26 +211,66 @@ ZaqrwiaczYtScAudioProcessorEditor::~ZaqrwiaczYtScAudioProcessorEditor()
     stopTimer();
 }
 
+void ZaqrwiaczYtScAudioProcessorEditor::ensureUrlFocus()
+{
+    if (!isShowing())
+        return;
+
+    if (auto* peer = getPeer())
+    {
+        if (!peer->isFocused())
+            peer->grabFocus();
+    }
+
+    if (!urlInput.hasKeyboardFocus(true))
+        urlInput.grabKeyboardFocus();
+}
+
+void ZaqrwiaczYtScAudioProcessorEditor::pasteIntoUrlBox()
+{
+    ensureUrlFocus();
+    justPasted = true;
+    urlInput.paste();
+}
+
+void ZaqrwiaczYtScAudioProcessorEditor::deleteLineInUrlBox()
+{
+    ensureUrlFocus();
+    justPasted = false;
+    urlInput.moveCaretToStartOfLine(true);
+    urlInput.insertTextAtCaret({});
+}
+
 bool ZaqrwiaczYtScAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
 {
     if (key.getModifiers().isCommandDown())
     {
+        if (key.isKeyCode(juce::KeyPress::backspaceKey))
+        {
+            deleteLineInUrlBox();
+            return true;
+        }
+
         auto ch = juce::CharacterFunctions::toLowerCase((juce::juce_wchar) key.getKeyCode());
         if (ch == 'v')
         {
-            urlInput.grabKeyboardFocus();
-            urlInput.paste();
+            pasteIntoUrlBox();
             return true;
         }
         if (ch == 'a')
         {
-            urlInput.grabKeyboardFocus();
+            ensureUrlFocus();
             urlInput.selectAll();
             return true;
         }
         if (ch == 'c')
         {
             urlInput.copy();
+            return true;
+        }
+        if (ch == 'x')
+        {
+            urlInput.cut();
             return true;
         }
     }
@@ -214,6 +290,7 @@ void ZaqrwiaczYtScAudioProcessorEditor::triggerDownload()
         {
             url = clip;
             urlInput.setText(url, false);
+            previousUrlText = url;
         }
     }
 
@@ -225,81 +302,113 @@ void ZaqrwiaczYtScAudioProcessorEditor::timerCallback()
 {
     cachedState = audioProcessor.getStateSnapshot();
 
-    downloadButton.setEnabled(!cachedState.isBusy);
-    downloadButton.setButtonText(cachedState.isBusy ? "PRACUJE..." : "POBIERZ");
-    downloadButton.setColour(juce::TextButton::buttonColourId,
-                             cachedState.isBusy ? juce::Colour(0xff2a2e3f) : juce::Colour(0xff7c5cff));
-    downloadButton.setMouseCursor(cachedState.isBusy ? juce::MouseCursor::NormalCursor
-                                                     : juce::MouseCursor::PointingHandCursor);
+    bool mouseOverEditor = isMouseOver(true);
+    if (mouseOverEditor)
+        ensureUrlFocus();
 
-    if (cachedState.isBusy)
+    if (mouseOverEditor || urlInput.hasKeyboardFocus(true))
     {
-        if (cachedState.progress < displayedProgress)
-            displayedProgress = cachedState.progress;
-        else
-            displayedProgress += (cachedState.progress - displayedProgress) * 0.22f;
-    }
-    else
-    {
-        displayedProgress = cachedState.isReady ? 1.0f : 0.0f;
-    }
+        auto mods = juce::ModifierKeys::getCurrentModifiersRealtime();
+        if (mods.isCommandDown())
+        {
+            bool vDown = juce::KeyPress::isKeyCurrentlyDown('V') || juce::KeyPress::isKeyCurrentlyDown('v');
+            bool cDown = juce::KeyPress::isKeyCurrentlyDown('C') || juce::KeyPress::isKeyCurrentlyDown('c');
+            bool aDown = juce::KeyPress::isKeyCurrentlyDown('A') || juce::KeyPress::isKeyCurrentlyDown('a');
+            bool bsDown = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::backspaceKey);
 
-    if (cachedState.isReady)
-    {
-        pulsePhase += 0.14f;
-        if (pulsePhase > 6.2831853f)
-            pulsePhase -= 6.2831853f;
-    }
-    else
-    {
-        pulsePhase = 0.0f;
-    }
-
-    repaint();
+            if (vDown || cDown || aDown || bsDown)
+            {
+                if (!cmdShortcutLatch)
+                {
+                    cmdShortcutLatch = true;
+                    if (vDown)
+                        pasteIntoUrlBox();
+                    else if (cDown)
+                    {
+                        ensureUrlFocus();
+                        urlInput.copy();
+                    }
+                    else if (aDown)
+                    {
+                        ensureUrlFocus();
+urlInput.selectAll();
 }
-
+else if (bsDown)
+deleteLineInUrlBox();
+}
+}
+else
+{
+cmdShortcutLatch = false;
+}
+}
+else
+{
+cmdShortcutLatch = false;
+}
+}
+downloadButton.setEnabled(!cachedState.isBusy);
+downloadButton.setButtonText(cachedState.isBusy ? "PRACUJE..." : "POBIERZ");
+downloadButton.setColour(juce::TextButton::buttonColourId,
+cachedState.isBusy ? juce::Colour(0xff2a2e3f) : juce::Colour(0xff7c5cff));
+downloadButton.setMouseCursor(cachedState.isBusy ? juce::MouseCursor::NormalCursor
+: juce::MouseCursor::PointingHandCursor);
+if (cachedState.isBusy)
+{
+if (cachedState.progress < displayedProgress)
+displayedProgress = cachedState.progress;
+else
+displayedProgress += (cachedState.progress - displayedProgress) * 0.22f;
+}
+else
+{
+displayedProgress = cachedState.isReady ? 1.0f : 0.0f;
+}
+if (cachedState.isReady)
+{
+pulsePhase += 0.14f;
+if (pulsePhase > 6.2831853f)
+pulsePhase -= 6.2831853f;
+}
+else
+{
+pulsePhase = 0.0f;
+}
+repaint();
+}
 void ZaqrwiaczYtScAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    juce::ColourGradient bgGrad(juce::Colour(0xff12131c), 0.0f, 0.0f,
-                                juce::Colour(0xff0b0c12), 0.0f, (float) getHeight(), false);
-    g.setGradientFill(bgGrad);
-    g.fillAll();
-
-    g.setColour(juce::Colour(0xff7c5cff));
-    g.fillRect(0, 0, getWidth(), 3);
-
-    g.setColour(juce::Colours::white);
-    g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
-    g.drawText("ZAQRWIACZ YT/SC", 20, 14, 340, 24, juce::Justification::centredLeft);
-
-    g.setColour(juce::Colour(0xff8b92a8));
-    g.setFont(juce::Font(juce::FontOptions(11.5f)));
-    g.drawText("YouTube / SoundCloud -> WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
-
-    g.setColour(cachedState.isBusy ? juce::Colour(0xfff59e0b)
-                                   : (cachedState.isReady ? juce::Colour(0xff10b981) : juce::Colour(0xff4b5563)));
-    g.fillEllipse((float) (getWidth() - 32), 22.0f, 10.0f, 10.0f);
-
-    auto metaCard = dragAreaBounds.toFloat().withY(118.0f);
-    g.setColour(juce::Colour(0xff161822));
-    g.fillRoundedRectangle(metaCard, 10.0f);
-    g.setColour(juce::Colour(0xff262a3a));
-    g.drawRoundedRectangle(metaCard, 10.0f, 1.0f);
-
-    float splitX = 185.0f;
-    g.setColour(juce::Colour(0xff262a3a));
-    g.drawLine(splitX, 130.0f, splitX, 180.0f, 1.0f);
-
-    g.setColour(juce::Colour(0xff8b92a8));
-    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-    g.drawText("TEMPO", 36, 126, 135, 16, juce::Justification::centredLeft);
-    g.drawText("TONACJA", (int) splitX + 16, 126, 240, 16, juce::Justification::centredLeft);
-
-    g.setColour(juce::Colours::white);
-    g.setFont(juce::Font(juce::FontOptions(17.5f, juce::Font::bold)));
-    g.drawText(cachedState.bpmText, 36, 148, 138, 28, juce::Justification::centredLeft);
-
-    auto keyDisplay = formatKeyForDisplay(cachedState.keyText);
+juce::ColourGradient bgGrad(juce::Colour(0xff12131c), 0.0f, 0.0f,
+juce::Colour(0xff0b0c12), 0.0f, (float) getHeight(), false);
+g.setGradientFill(bgGrad);
+g.fillAll();
+g.setColour(juce::Colour(0xff7c5cff));
+g.fillRect(0, 0, getWidth(), 3);
+g.setColour(juce::Colours::white);
+g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
+g.drawText("ZAQRWIACZ YT/SC", 20, 14, 340, 24, juce::Justification::centredLeft);
+g.setColour(juce::Colour(0xff8b92a8));
+g.setFont(juce::Font(juce::FontOptions(11.5f)));
+g.drawText("YouTube / SoundCloud -> WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
+g.setColour(cachedState.isBusy ? juce::Colour(0xfff59e0b)
+: (cachedState.isReady ? juce::Colour(0xff10b981) : juce::Colour(0xff4b5563)));
+g.fillEllipse((float) (getWidth() - 32), 22.0f, 10.0f, 10.0f);
+auto metaCard = dragAreaBounds.toFloat().withY(118.0f);
+g.setColour(juce::Colour(0xff161822));
+g.fillRoundedRectangle(metaCard, 10.0f);
+g.setColour(juce::Colour(0xff262a3a));
+g.drawRoundedRectangle(metaCard, 10.0f, 1.0f);
+float splitX = 185.0f;
+g.setColour(juce::Colour(0xff262a3a));
+g.drawLine(splitX, 130.0f, splitX, 180.0f, 1.0f);
+g.setColour(juce::Colour(0xff8b92a8));
+g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+g.drawText("TEMPO", 36, 126, 135, 16, juce::Justification::centredLeft);
+g.drawText("TONACJA", (int) splitX + 16, 126, 240, 16, juce::Justification::centredLeft);
+g.setColour(juce::Colours::white);
+g.setFont(juce::Font(juce::FontOptions(17.5f, juce::Font::bold)));
+g.drawText(cachedState.bpmText, 36, 148, 138, 28, juce::Justification::centredLeft);
+auto keyDisplay = formatKeyForDisplay(cachedState.keyText);
 g.setFont(juce::Font(juce::FontOptions(keyDisplay.length() > 18 ? 14.5f : 16.5f, juce::Font::bold)));
 g.drawText(keyDisplay, (int) splitX + 16, 148, getWidth() - (int) splitX - 42, 28, juce::Justification::centredLeft, true);
 auto dropRect = dragAreaBounds.toFloat();
@@ -374,9 +483,14 @@ urlInput.setBounds(20, 66, getWidth() - 138, 38);
 downloadButton.setBounds(getWidth() - 108, 66, 88, 38);
 dragAreaBounds.setBounds(20, 206, getWidth() - 40, 74);
 }
+void ZaqrwiaczYtScAudioProcessorEditor::mouseEnter(const juce::MouseEvent&)
+{
+ensureUrlFocus();
+}
 void ZaqrwiaczYtScAudioProcessorEditor::mouseDown(const juce::MouseEvent&)
 {
 dragStartedInGesture = false;
+ensureUrlFocus();
 }
 void ZaqrwiaczYtScAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
 {
