@@ -3,6 +3,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 
+typedef decltype(((juce::Component*) nullptr)->getBounds()) IntRect;
+
 class UrlTextEditor : public juce::TextEditor
 {
 public:
@@ -42,7 +44,7 @@ private:
     UrlTextEditor urlInput;
     juce::TextButton downloadButton { "POBIERZ" };
 
-    decltype(getBounds()) dragAreaBounds;
+    IntRect dragAreaBounds;
     bool isFileDraggedOver { false };
     bool isHoveringDragZone { false };
     bool dragStartedInGesture { false };
