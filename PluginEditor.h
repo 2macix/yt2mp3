@@ -3,6 +3,13 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 
+class UrlTextEditor : public juce::TextEditor
+{
+public:
+    bool keyPressed(const juce::KeyPress& key) override;
+    void mouseDown(const juce::MouseEvent& event) override;
+};
+
 class ZaqrwiaczYtScAudioProcessorEditor : public juce::AudioProcessorEditor,
                                           public juce::FileDragAndDropTarget,
                                           private juce::Timer
@@ -14,6 +21,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
 
+    bool keyPressed(const juce::KeyPress& key) override;
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
@@ -31,10 +39,10 @@ private:
 
     ZaqrwiaczYtScAudioProcessor& audioProcessor;
 
-    juce::TextEditor urlInput;
+    UrlTextEditor urlInput;
     juce::TextButton downloadButton { "POBIERZ" };
 
-    juce::Rectangle<int> dragAreaBounds;
+    decltype(getBounds()) dragAreaBounds;
     bool isFileDraggedOver { false };
     bool isHoveringDragZone { false };
     bool dragStartedInGesture { false };
