@@ -273,7 +273,7 @@ namespace
         return runProcessDirect({ pyExe.getFullPathName(), "-c", "import librosa, soundfile, scipy" }, out) == 0;
     }
 
-                       void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
+                        void writeAudioAnalyzerScript(const juce::File& scriptFile, const juce::File& resultFile)
     {
         juce::String script;
         script << "import os, sys, tempfile, traceback\n"
@@ -335,7 +335,7 @@ namespace
                << "    step_cols = max(8, win_cols // 2)\n"
                << "    shaath_maj = np.array((6.6, 2.0, 3.5, 2.1, 4.6, 4.0, 2.5, 5.2, 2.4, 3.7, 2.3, 3.4))\n"
                << "    shaath_min = np.array((6.5, 2.7, 3.5, 5.4, 2.6, 3.5, 2.5, 5.1, 4.0, 2.7, 4.3, 3.2))\n"
-               << "    votes = np.zeros(24, dtype=np.float64)\n"
+               << "    scores = np.zeros(24, dtype=np.float64)\n"
                << "    for st in range(0, max(1, n_cols - win_cols + 1), step_cols):\n"
                << "        en = min(n_cols, st + win_cols)\n"
                << "        seg = cqt.__getitem__((slice(None), slice(st, en)))\n"
@@ -355,22 +355,21 @@ namespace
                << "            hm.put(semi, hm.item(semi) + w * float(seg_mean.item(b)))\n"
                << "        hb = hb / (np.max(hb) + 1e-8)\n"
                << "        hm = hm / (np.max(hm) + 1e-8)\n"
-               << "        hm = np.maximum(0.0, hm - 0.22 * np.roll(hb, 7))\n"
+               << "        hm = np.maximum(0.0, hm - 0.18 * np.roll(hb, 7))\n"
                << "        hm = hm / (np.max(hm) + 1e-8)\n"
-               << "        hv = 0.60 * hm + 0.40 * hb\n"
-               << "        best_w_sc = -1e9\n"
-               << "        best_w_idx = 0\n"
+               << "        hv = 0.58 * hm + 0.42 * hb\n"
                << "        for i in range(12):\n"
-               << "            rm = float(np.corrcoef(hv, np.roll(shaath_maj, i)).item(1)) + 0.18 * float(hb.item(i)) - 0.12 * float(hb.item((i + 5) % 12))\n"
-               << "            if rm > best_w_sc:\n"
-               << "                best_w_sc = rm\n"
-               << "                best_w_idx = i\n"
-               << "            rn = float(np.corrcoef(hv, np.roll(shaath_min, i)).item(1)) + 0.18 * float(hb.item(i)) - 0.12 * float(hb.item((i + 5) % 12)) + 0.015\n"
-               << "            if rn > best_w_sc:\n"
-               << "                best_w_sc = rn\n"
-               << "                best_w_idx = 12 + i\n"
-               << "        votes.put(best_w_idx, votes.item(best_w_idx) + 1.0)\n"
-               << "    win_idx = int(np.argmax(votes))\n"
+               << "            b_root = float(hb.item(i))\n"
+               << "            b_sub = float(hb.item((i + 5) % 12))\n"
+               << "            m3 = float(hm.item((i + 4) % 12))\n"
+               << "            b3 = float(hm.item((i + 3) % 12))\n"
+               << "            m6 = float(hm.item((i + 9) % 12))\n"
+               << "            b6 = float(hm.item((i + 8) % 12))\n"
+               << "            rm = float(np.corrcoef(hv, np.roll(shaath_maj, i)).item(1)) + 0.24 * b_root - 0.18 * b_sub + 0.14 * (m3 - b3) + 0.08 * (m6 - b6)\n"
+               << "            rn = float(np.corrcoef(hv, np.roll(shaath_min, i)).item(1)) + 0.24 * b_root - 0.18 * b_sub + 0.14 * (b3 - m3) + 0.08 * (b6 - m6) + 0.045\n"
+               << "            scores.put(i, scores.item(i) + rm)\n"
+               << "            scores.put(12 + i, scores.item(12 + i) + rn)\n"
+               << "    win_idx = int(np.argmax(scores))\n"
                << "    notes = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')\n"
                << "    if win_idx < 12:\n"
                << "        best_key = notes.__getitem__(win_idx)\n"
@@ -383,6 +382,7 @@ namespace
 
         scriptFile.replaceWithText(script);
     }
+
 
 AudioAnalysisResult analyzeAudioWithLibrosa(const juce::File& binDir, const juce::File& audioFile,
 const std::function<void(double)>& onTick = nullptr)
