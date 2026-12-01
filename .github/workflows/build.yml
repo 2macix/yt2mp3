@@ -1,4 +1,4 @@
-name: Build VST3
+name: Build Zaqrwiacz YT/SC VST3
 
 on:
   push:
@@ -6,30 +6,32 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure CMake
-        run: cmake -B build
-      - name: Build VST3
-        run: cmake --build build --config Release --target YouTubeZapierdalacz_VST3
-      - name: Upload Windows VST3
-        uses: actions/upload-artifact@v4
-        with:
-          name: YouTubeZapierdalacz-Windows-VST3
-          path: build/YouTubeZapierdalacz_artefacts/**/VST3/YouTube Zapierdalacz.vst3
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: Zaqrwiacz-YT-SC-Windows-VST3
+            vst3_path: build/ZaqrwiaczYtSc_artefacts/Release/VST3
+          - os: macos-latest
+            artifact_name: Zaqrwiacz-YT-SC-macOS-VST3
+            vst3_path: build/ZaqrwiaczYtSc_artefacts/Release/VST3
 
-  build-macos:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Configure CMake
-        run: cmake -B build -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
       - name: Build VST3
-        run: cmake --build build --config Release --target YouTubeZapierdalacz_VST3
-      - name: Upload macOS VST3
+        run: cmake --build build --config Release --target ZaqrwiaczYtSc_VST3 --parallel
+
+      - name: Upload VST3 Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: YouTubeZapierdalacz-macOS-VST3
-          path: build/YouTubeZapierdalacz_artefacts/**/VST3/YouTube Zapierdalacz.vst3
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.vst3_path }}
