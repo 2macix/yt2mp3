@@ -17,7 +17,7 @@ jobs:
             upload_path: dist_win/Zaqrwiacz-YT-SC-Setup.exe
           - os: macos-15-intel
             artifact_name: Zaqrwiacz-YT-SC-macOS-Installer
-            cmake_extra: -DCMAKE_OSX_ARCHITECTURES="arm64"
+            cmake_extra: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
             upload_path: dist_macos/Zaqrwiacz-YT-SC-Installer.pkg
 
     runs-on: ${{ matrix.os }}
