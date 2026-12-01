@@ -1,4 +1,4 @@
-name: Build Zaqrwiacz YT/SC VST3
+name: Build Zaqrwiacz YT/SC Installers
 
 on:
   push:
@@ -12,11 +12,13 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact_name: Zaqrwiacz-YT-SC-Windows-VST3
-            vst3_path: build/ZaqrwiaczYtSc_artefacts/Release/VST3
+            artifact_name: Zaqrwiacz-YT-SC-Windows-Installer
+            cmake_extra: ""
+            upload_path: dist_win/Zaqrwiacz-YT-SC-Setup.exe
           - os: macos-latest
-            artifact_name: Zaqrwiacz-YT-SC-macOS-VST3
-            vst3_path: build/ZaqrwiaczYtSc_artefacts/Release/VST3
+            artifact_name: Zaqrwiacz-YT-SC-macOS-Installer
+            cmake_extra: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+            upload_path: dist_macos/Zaqrwiacz-YT-SC-Installer.pkg
 
     runs-on: ${{ matrix.os }}
 
@@ -25,13 +27,62 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure CMake
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_extra }}
 
       - name: Build VST3
         run: cmake --build build --config Release --target ZaqrwiaczYtSc_VST3 --parallel
 
-      - name: Upload VST3 Artifact
+      - name: Build Windows Installer (.exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist_win | Out-Null
+          $vst = Get-ChildItem -Path "build\ZaqrwiaczYtSc_artefacts" -Recurse -Filter "*.vst3" | Select-Object -First 1
+          $vstFull = $vst.FullName
+          $iss = @"
+          [Setup]
+          AppName=Zaqrwiacz YT/SC
+          AppVersion=1.0.0
+          AppPublisher=FFsociety
+          DefaultDirName={commoncf64}\VST3
+          DisableDirPage=yes
+          DisableProgramGroupPage=yes
+          OutputDir=dist_win
+          OutputBaseFilename=Zaqrwiacz-YT-SC-Setup
+          Compression=lzma2
+          SolidCompression=yes
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          PrivilegesRequired=admin
+
+          [Files]
+          Source: "$vstFull\*"; DestDir: "{app}\Zaqrwiacz YT-SC.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
+          "@
+          Set-Content -Path "installer.iss" -Value $iss -Encoding UTF8
+          iscc "installer.iss"
+
+      - name: Build macOS Installer (.pkg)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist_macos pkg_root pkg_scripts
+          VST_PATH=$(find build/ZaqrwiaczYtSc_artefacts -maxdepth 4 -name "*.vst3" | head -n 1)
+          codesign --force --deep --sign - "$VST_PATH"
+          cp -R "$VST_PATH" "pkg_root/Zaqrwiacz YT-SC.vst3"
+          cat << 'EOF' > pkg_scripts/postinstall
+          #!/bin/bash
+          xattr -cr "/Library/Audio/Plug-Ins/VST3/Zaqrwiacz YT-SC.vst3" 2>/dev/null || true
+          exit 0
+          EOF
+          chmod +x pkg_scripts/postinstall
+          pkgbuild --root pkg_root \
+                   --scripts pkg_scripts \
+                   --identifier "com.ffsociety.zaqrwiaczytsc.vst3" \
+                   --version "1.0.0" \
+                   --install-location "/Library/Audio/Plug-Ins/VST3" \
+                   "dist_macos/Zaqrwiacz-YT-SC-Installer.pkg"
+
+      - name: Upload Installer Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: ${{ matrix.vst3_path }}
+          path: ${{ matrix.upload_path }}
