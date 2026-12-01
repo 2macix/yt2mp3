@@ -2,14 +2,19 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
+#include <functional>
 
 typedef decltype(((juce::Component*) nullptr)->getBounds()) IntRect;
 
 class UrlTextEditor : public juce::TextEditor
 {
 public:
+    std::function<void()> onBeforePaste;
+
     bool keyPressed(const juce::KeyPress& key) override;
     void mouseDown(const juce::MouseEvent& event) override;
+    void mouseEnter(const juce::MouseEvent& event) override;
+    void performPopupMenuAction(int menuItemID) override;
 };
 
 class ZaqrwiaczYtScAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -24,6 +29,7 @@ public:
     void resized() override;
 
     bool keyPressed(const juce::KeyPress& key) override;
+    void mouseEnter(const juce::MouseEvent& event) override;
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
@@ -38,6 +44,9 @@ public:
 private:
     void timerCallback() override;
     void triggerDownload();
+    void ensureUrlFocus();
+    void pasteIntoUrlBox();
+    void deleteLineInUrlBox();
 
     ZaqrwiaczYtScAudioProcessor& audioProcessor;
 
@@ -45,9 +54,12 @@ private:
     juce::TextButton downloadButton { "POBIERZ" };
 
     IntRect dragAreaBounds;
+    juce::String previousUrlText;
+    bool justPasted { false };
     bool isFileDraggedOver { false };
     bool isHoveringDragZone { false };
     bool dragStartedInGesture { false };
+    bool cmdShortcutLatch { false };
     float pulsePhase { 0.0f };
     float displayedProgress { 0.0f };
 
