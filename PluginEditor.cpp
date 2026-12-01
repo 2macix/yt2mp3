@@ -85,7 +85,7 @@ namespace
     }
 }
 
-YouTubeZapierdalaczAudioProcessorEditor::YouTubeZapierdalaczAudioProcessorEditor(YouTubeZapierdalaczAudioProcessor& p)
+ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYtScAudioProcessor& p)
     : AudioProcessorEditor(&p), audioProcessor(p)
 {
     setSize(480, 340);
@@ -95,12 +95,12 @@ YouTubeZapierdalaczAudioProcessorEditor::YouTubeZapierdalaczAudioProcessorEditor
     urlInput.setScrollbarsShown(false);
     urlInput.setCaretVisible(true);
     urlInput.setPopupMenuEnabled(true);
-    urlInput.setTextToShowWhenEmpty("Wklej link z YouTube (https://...)", juce::Colour(0xff6b7280));
+    urlInput.setTextToShowWhenEmpty("Wklej link z YouTube lub SoundCloud (https://...)", juce::Colour(0xff6b7280));
     urlInput.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff161822));
     urlInput.setColour(juce::TextEditor::textColourId, juce::Colours::white);
     urlInput.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff2a2e3f));
     urlInput.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff7c5cff));
-    urlInput.setFont(juce::Font(juce::FontOptions(14.5f)));
+    urlInput.setFont(juce::Font(juce::FontOptions(14.0f)));
     urlInput.setBorder(juce::BorderSize<int>(8, 12, 8, 12));
     urlInput.onReturnKey = [this] { triggerDownload(); };
     urlInput.onTextChange = [this]
@@ -127,12 +127,12 @@ YouTubeZapierdalaczAudioProcessorEditor::YouTubeZapierdalaczAudioProcessorEditor
     startTimer(35);
 }
 
-YouTubeZapierdalaczAudioProcessorEditor::~YouTubeZapierdalaczAudioProcessorEditor()
+ZaqrwiaczYtScAudioProcessorEditor::~ZaqrwiaczYtScAudioProcessorEditor()
 {
     stopTimer();
 }
 
-void YouTubeZapierdalaczAudioProcessorEditor::triggerDownload()
+void ZaqrwiaczYtScAudioProcessorEditor::triggerDownload()
 {
     if (cachedState.isBusy)
         return;
@@ -148,10 +148,11 @@ void YouTubeZapierdalaczAudioProcessorEditor::triggerDownload()
         }
     }
 
+    displayedProgress = 0.0f;
     audioProcessor.startDownload(url);
 }
 
-void YouTubeZapierdalaczAudioProcessorEditor::timerCallback()
+void ZaqrwiaczYtScAudioProcessorEditor::timerCallback()
 {
     cachedState = audioProcessor.getStateSnapshot();
 
@@ -161,6 +162,18 @@ void YouTubeZapierdalaczAudioProcessorEditor::timerCallback()
                              cachedState.isBusy ? juce::Colour(0xff2a2e3f) : juce::Colour(0xff7c5cff));
     downloadButton.setMouseCursor(cachedState.isBusy ? juce::MouseCursor::NormalCursor
                                                      : juce::MouseCursor::PointingHandCursor);
+
+    if (cachedState.isBusy)
+    {
+        if (cachedState.progress < displayedProgress)
+            displayedProgress = cachedState.progress;
+        else
+            displayedProgress += (cachedState.progress - displayedProgress) * 0.22f;
+    }
+    else
+    {
+        displayedProgress = cachedState.isReady ? 1.0f : 0.0f;
+    }
 
     if (cachedState.isReady)
     {
@@ -176,10 +189,10 @@ void YouTubeZapierdalaczAudioProcessorEditor::timerCallback()
     repaint();
 }
 
-void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
+void ZaqrwiaczYtScAudioProcessorEditor::paint(juce::Graphics& g)
 {
     juce::ColourGradient bgGrad(juce::Colour(0xff12131c), 0.0f, 0.0f,
-                                juce::Colour(0xff0b0c12), 0.0f, static_cast<float>(getHeight()), false);
+                                juce::Colour(0xff0b0c12), 0.0f, (float) getHeight(), false);
     g.setGradientFill(bgGrad);
     g.fillAll();
 
@@ -188,17 +201,17 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(juce::Colours::white);
     g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
-    g.drawText("YOUTUBE ZAPIERDALACZ", 20, 14, 340, 24, juce::Justification::centredLeft);
+    g.drawText("ZAQRWIACZ YT/SC", 20, 14, 340, 24, juce::Justification::centredLeft);
 
     g.setColour(juce::Colour(0xff8b92a8));
     g.setFont(juce::Font(juce::FontOptions(11.5f)));
-    g.drawText("16 bit / 48 kHz WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
+    g.drawText("YouTube / SoundCloud -> WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
 
     g.setColour(cachedState.isBusy ? juce::Colour(0xfff59e0b)
                                    : (cachedState.isReady ? juce::Colour(0xff10b981) : juce::Colour(0xff4b5563)));
-    g.fillEllipse(static_cast<float>(getWidth() - 32), 22.0f, 10.0f, 10.0f);
+    g.fillEllipse((float) (getWidth() - 32), 22.0f, 10.0f, 10.0f);
 
-    auto metaCard = juce::Rectangle<float>(20.0f, 118.0f, static_cast<float>(getWidth() - 40), 74.0f);
+    auto metaCard = juce::Rectangle<float>(20.0f, 118.0f, (float) (getWidth() - 40), 74.0f);
     g.setColour(juce::Colour(0xff161822));
     g.fillRoundedRectangle(metaCard, 10.0f);
     g.setColour(juce::Colour(0xff262a3a));
@@ -211,7 +224,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(juce::Colour(0xff8b92a8));
     g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
     g.drawText("TEMPO", 36, 126, 135, 16, juce::Justification::centredLeft);
-    g.drawText("TONACJA", static_cast<int>(splitX) + 16, 126, 240, 16, juce::Justification::centredLeft);
+    g.drawText("TONACJA", (int) splitX + 16, 126, 240, 16, juce::Justification::centredLeft);
 
     g.setColour(juce::Colours::white);
     g.setFont(juce::Font(juce::FontOptions(17.5f, juce::Font::bold)));
@@ -219,7 +232,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
 
     auto keyDisplay = formatKeyForDisplay(cachedState.keyText);
     g.setFont(juce::Font(juce::FontOptions(keyDisplay.length() > 18 ? 14.5f : 16.5f, juce::Font::bold)));
-    g.drawText(keyDisplay, static_cast<int>(splitX) + 16, 148, getWidth() - static_cast<int>(splitX) - 42, 28, juce::Justification::centredLeft, true);
+    g.drawText(keyDisplay, (int) splitX + 16, 148, getWidth() - (int) splitX - 42, 28, juce::Justification::centredLeft, true);
 
     auto dropRect = dragAreaBounds.toFloat();
     float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
@@ -252,11 +265,32 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
                    dragAreaBounds.reduced(14, 0).withTrimmedBottom(20),
                    juce::Justification::centred, true);
 
-        g.setColour(juce::Colour(0xff6ee7b7));
-        g.setFont(juce::Font(juce::FontOptions(11.5f)));
-        g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
-                   dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
+g.setColour(juce::Colour(0xff6ee7b7));
+g.setFont(juce::Font(juce::FontOptions(11.5f)));
+g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
+dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
 juce::Justification::centred);
+}
+else if (cachedState.isBusy)
+{
+g.setColour(juce::Colour(0xff161822));
+g.fillRoundedRectangle(dropRect, 10.0f);
+g.setColour(juce::Colour(0xff2a2e3f));
+g.drawRoundedRectangle(dropRect, 10.0f, 1.0f);
+g.setColour(juce::Colours::white);
+g.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+g.drawText(cachedState.statusText,
+dragAreaBounds.reduced(16, 0).withTrimmedBottom(22),
+juce::Justification::centred, true);
+auto barBg = dropRect.reduced(22.0f, 0.0f).removeFromBottom(24.0f).withHeight(8.0f);
+g.setColour(juce::Colour(0xff262a3a));
+g.fillRoundedRectangle(barBg, 4.0f);
+float clamped = juce::jlimit(0.02f, 1.0f, displayedProgress);
+auto barFill = barBg.withWidth(barBg.getWidth() * clamped);
+juce::ColourGradient barGrad(juce::Colour(0xff7c5cff), barFill.getX(), barFill.getY(),
+juce::Colour(0xff10b981), barFill.getRight(), barFill.getY(), false);
+g.setGradientFill(barGrad);
+g.fillRoundedRectangle(barFill, 4.0f);
 }
 else
 {
@@ -272,17 +306,17 @@ g.setColour(juce::Colour(0xff4b5563));
 g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
 g.drawText(juce::String::fromUTF8("FFsociety\xC2\xAE"), 20, getHeight() - 22, getWidth() - 40, 16, juce::Justification::centredRight);
 }
-void YouTubeZapierdalaczAudioProcessorEditor::resized()
+void ZaqrwiaczYtScAudioProcessorEditor::resized()
 {
 urlInput.setBounds(20, 66, getWidth() - 138, 38);
 downloadButton.setBounds(getWidth() - 108, 66, 88, 38);
 dragAreaBounds = juce::Rectangle(20, 206, getWidth() - 40, 74);
 }
-void YouTubeZapierdalaczAudioProcessorEditor::mouseDown(const juce::MouseEvent&)
+void ZaqrwiaczYtScAudioProcessorEditor::mouseDown(const juce::MouseEvent&)
 {
 dragStartedInGesture = false;
 }
-void YouTubeZapierdalaczAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
+void ZaqrwiaczYtScAudioProcessorEditor::mouseDrag(const juce::MouseEvent& event)
 {
 if (dragStartedInGesture)
 return;
@@ -296,11 +330,11 @@ files.add(cachedState.readyFile.getFullPathName());
 performExternalDragDropOfFiles(files, false);
 }
 }
-void YouTubeZapierdalaczAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
+void ZaqrwiaczYtScAudioProcessorEditor::mouseUp(const juce::MouseEvent&)
 {
 dragStartedInGesture = false;
 }
-void YouTubeZapierdalaczAudioProcessorEditor::mouseMove(const juce::MouseEvent& event)
+void ZaqrwiaczYtScAudioProcessorEditor::mouseMove(const juce::MouseEvent& event)
 {
 bool over = cachedState.isReady && cachedState.readyFile.existsAsFile() && dragAreaBounds.contains(event.getPosition());
 if (over != isHoveringDragZone)
@@ -310,7 +344,7 @@ setMouseCursor(over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor:
 repaint();
 }
 }
-void YouTubeZapierdalaczAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
+void ZaqrwiaczYtScAudioProcessorEditor::mouseExit(const juce::MouseEvent&)
 {
 dragStartedInGesture = false;
 if (isHoveringDragZone)
@@ -320,24 +354,24 @@ setMouseCursor(juce::MouseCursor::NormalCursor);
 repaint();
 }
 }
-bool YouTubeZapierdalaczAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
+bool ZaqrwiaczYtScAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
 {
 for (const auto& f : files)
 if (isSupportedAudioFile(f))
 return true;
 return false;
 }
-void YouTubeZapierdalaczAudioProcessorEditor::fileDragEnter(const juce::StringArray&, int, int)
+void ZaqrwiaczYtScAudioProcessorEditor::fileDragEnter(const juce::StringArray&, int, int)
 {
 isFileDraggedOver = true;
 repaint();
 }
-void YouTubeZapierdalaczAudioProcessorEditor::fileDragExit(const juce::StringArray&)
+void ZaqrwiaczYtScAudioProcessorEditor::fileDragExit(const juce::StringArray&)
 {
 isFileDraggedOver = false;
 repaint();
 }
-void YouTubeZapierdalaczAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
+void ZaqrwiaczYtScAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
 {
 isFileDraggedOver = false;
 repaint();
