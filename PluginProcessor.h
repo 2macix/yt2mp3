@@ -3,21 +3,22 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
-class YouTubeZapierdalaczAudioProcessor : public juce::AudioProcessor
+class ZaqrwiaczYtScAudioProcessor : public juce::AudioProcessor
 {
 public:
     struct StateSnapshot
     {
-        juce::String statusText { "Gotowy - wklej link lub upusc plik audio" };
+        juce::String statusText { "Gotowy - wklej link YT/SC lub upusc plik audio" };
         juce::String bpmText { "-" };
         juce::String keyText { "-" };
+        float progress { 0.0f };
         bool isBusy { false };
         bool isReady { false };
         juce::File readyFile;
     };
 
-    YouTubeZapierdalaczAudioProcessor();
-    ~YouTubeZapierdalaczAudioProcessor() override;
+    ZaqrwiaczYtScAudioProcessor();
+    ~ZaqrwiaczYtScAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -43,7 +44,7 @@ public:
 
     void startDownload(const juce::String& rawUrl);
     void analyzeLocalFile(const juce::File& file);
-    void setStatusLine(const juce::String& status);
+    void setStatusAndProgress(const juce::String& status, float progressValue);
     StateSnapshot getStateSnapshot() const;
 
     juce::File getBinDirectory() const;
@@ -53,16 +54,17 @@ private:
     class WorkerThread : public juce::Thread
     {
     public:
-        explicit WorkerThread(YouTubeZapierdalaczAudioProcessor& p);
+        explicit WorkerThread(ZaqrwiaczYtScAudioProcessor& p);
         void run() override;
     private:
-        YouTubeZapierdalaczAudioProcessor& processor;
+        ZaqrwiaczYtScAudioProcessor& processor;
     };
 
     void ensureToolsInstalled();
     void processDownloadJob(const juce::String& url);
     void processLocalAnalysisJob(const juce::File& file);
     void updateState(const juce::String& status, bool busy, bool ready,
+                     float progressValue = 0.0f,
                      const juce::String& bpm = {}, const juce::String& key = {},
                      const juce::File& file = {});
 
@@ -75,5 +77,5 @@ private:
 
     WorkerThread worker;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(YouTubeZapierdalaczAudioProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ZaqrwiaczYtScAudioProcessor)
 };
