@@ -1,20 +1,19 @@
 #pragma once
 
-#include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 
-class YouTubeZapierdalaczAudioProcessorEditor : public juce::AudioProcessorEditor,
-                                                public juce::DragAndDropContainer,
-                                                public juce::FileDragAndDropTarget,
-                                                private juce::Timer
+class ZaqrwiaczYtScAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                          public juce::FileDragAndDropTarget,
+                                          private juce::Timer
 {
 public:
-    explicit YouTubeZapierdalaczAudioProcessorEditor(YouTubeZapierdalaczAudioProcessor&);
-    ~YouTubeZapierdalaczAudioProcessorEditor() override;
+    explicit ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYtScAudioProcessor&);
+    ~ZaqrwiaczYtScAudioProcessorEditor() override;
 
     void paint(juce::Graphics&) override;
     void resized() override;
+
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
@@ -30,17 +29,19 @@ private:
     void timerCallback() override;
     void triggerDownload();
 
-    YouTubeZapierdalaczAudioProcessor& audioProcessor;
+    ZaqrwiaczYtScAudioProcessor& audioProcessor;
 
     juce::TextEditor urlInput;
     juce::TextButton downloadButton { "POBIERZ" };
 
     juce::Rectangle<int> dragAreaBounds;
-    YouTubeZapierdalaczAudioProcessor::StateSnapshot cachedState;
-    bool dragStartedInGesture { false };
-    bool isHoveringDragZone { false };
     bool isFileDraggedOver { false };
+    bool isHoveringDragZone { false };
+    bool dragStartedInGesture { false };
     float pulsePhase { 0.0f };
+    float displayedProgress { 0.0f };
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(YouTubeZapierdalaczAudioProcessorEditor)
+    ZaqrwiaczYtScAudioProcessor::StateSnapshot cachedState;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ZaqrwiaczYtScAudioProcessorEditor)
 };
