@@ -277,7 +277,7 @@ namespace
                 float m = std::log1p(fftBuf[b]);
                 float diff = m - prevMag[b];
                 if (diff > 0.0f)
-        fluxLow += (double) diff;
+fluxLow += (double) diff;
 prevMag[b] = m;
 }
 for (size_t b = binHiMin; b <= binHiMax; ++b)
@@ -478,7 +478,7 @@ juce::File findExecutableInSystemOrBin(const juce::File& binDir, const juce::Str
 #if JUCE_WINDOWS
 auto exeName = baseName + ".exe";
 auto localFile = binDir.getChildFile(exeName);
-if (localFile.existsAsFile())
+if (localFile.existsAsFile() && localFile.getSize() > 100000)
 return localFile;
 auto whereOut = captureShellOutput("where " + exeName + " 2>nul");
 if (whereOut.isNotEmpty())
@@ -507,7 +507,7 @@ return f;
 }
 #else
 auto localFile = binDir.getChildFile(baseName);
-if (localFile.existsAsFile())
+if (localFile.existsAsFile() && localFile.getSize() > 100000)
 return localFile;
 auto whichOut = captureShellOutput("export PATH=$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.deno/bin:$HOME/.local/bin; which " + baseName + " 2>/dev/null");
 if (whichOut.isNotEmpty())
@@ -551,7 +551,42 @@ logOut << "Tar exit: " << tCode << " " << tarOut << "\n\n";
 }
 zipFile.deleteFile();
 }
+#else
+void downloadFileCurlMac(const juce::String& url, const juce::File& targetFile, juce::String& logOut)
+{
+juce::String out;
+int code = runProcessDirect({ "curl", "-fL", "-A", "Mozilla/5.0", "--retry", "2", url, "-o", targetFile.getFullPathName() }, out);
+logOut << "URL: " << url << "\nExit: " << code << "\nOut: " << out << "\n\n";
+}
+void prepareMacExecutable(const juce::File& exeFile, juce::String& logOut)
+{
+if (!exeFile.existsAsFile())
+return;
+juce::String out;
+runProcessDirect({ "chmod", "+x", exeFile.getFullPathName() }, out);
+runProcessDirect({ "xattr", "-cr", exeFile.getFullPathName() }, out);
+int signCode = runProcessDirect({ "codesign", "--force", "--sign", "-", exeFile.getFullPathName() }, out);
+logOut << "Prepare " << exeFile.getFileName() << " codesign=" << signCode << " " << out << "\n";
+}
 #endif
+juce::String extractShortErrorReason(const juce::String& rawLog)
+{
+auto lines = juce::StringArray::fromLines(rawLog);
+for (int i = lines.size(); --i >= 0;)
+{
+auto l = lines[i].trim();
+if (l.startsWithIgnoreCase("ERROR:"))
+{
+auto msg = l.substring(6).trim();
+if (msg.containsIgnoreCase("ffmpeg") || msg.containsIgnoreCase("ffprobe"))
+return "Brak FFmpeg - sprawdz log w bin";
+if (msg.length() > 48)
+msg = msg.substring(0, 45) + "...";
+return "Blad: " + msg;
+}
+}
+return "Blad pobierania - sprawdz link";
+}
 }
 ZaqrwiaczYtScAudioProcessor::WorkerThread::WorkerThread(ZaqrwiaczYtScAudioProcessor& p)
 : juce::Thread("ZaqrwiaczYtScWorker"), processor(p)
@@ -728,6 +763,7 @@ const juce::String gh = juce::String("https://") + "github.com" + juce::String::
 if (!ytdlp.existsAsFile())
 {
 auto target = binDir.getChildFile("yt-dlp.exe");
+target.deleteFile();
 auto url = gh + "yt-dlp/yt-dlp/releases/latest/download/" + "yt-dlp.exe";
 downloadFileCurlWindows(url, target, installLog);
 }
@@ -735,6 +771,7 @@ updateState("Instalacja narzedzi pobierania (FFmpeg)...", true, false, 0.45f);
 if (!ffmpeg.existsAsFile())
 {
 auto target = binDir.getChildFile("ffmpeg.exe");
+target.deleteFile();
 auto extractDir = binDir.getChildFile("ff_tmp");
 auto url = gh + "BtbN/FFmpeg-Builds/releases/download/latest/" + "ffmpeg-master-latest-win64-gpl.zip";
 downloadAndExtractZipCurlWindows(url, extractDir, installLog);
@@ -747,6 +784,7 @@ updateState("Instalacja narzedzi pobierania (Deno)...", true, false, 0.80f);
 if (!deno.existsAsFile())
 {
 auto target = binDir.getChildFile("deno.exe");
+target.deleteFile();
 auto extractDir = binDir.getChildFile("deno_tmp");
 auto url = gh + "denoland/deno/releases/latest/download/" + "deno-x86_64-pc-windows-msvc.zip";
 downloadAndExtractZipCurlWindows(url, extractDir, installLog);
@@ -756,35 +794,48 @@ found.getFirst().copyFileTo(target);
 extractDir.deleteRecursively();
 }
 #else
+auto arch = captureShellOutput("uname -m");
+bool isArm = arch.contains("arm64");
 if (!ytdlp.existsAsFile())
 {
 auto target = binDir.getChildFile("yt-dlp");
+target.deleteFile();
 auto url = gh + "yt-dlp/yt-dlp/releases/latest/download/" + "yt-dlp_macos";
-runProcessDirect({ "curl", "-fL", url, "-o", target.getFullPathName() }, dummyOut);
-runProcessDirect({ "chmod", "+x", target.getFullPathName() }, dummyOut);
+downloadFileCurlMac(url, target, installLog);
+prepareMacExecutable(target, installLog);
 }
 updateState("Instalacja narzedzi pobierania (FFmpeg)...", true, false, 0.45f);
 if (!ffmpeg.existsAsFile())
 {
 auto target = binDir.getChildFile("ffmpeg");
+target.deleteFile();
+auto ffStaticAsset = isArm ? "ffmpeg-darwin-arm64" : "ffmpeg-darwin-x64";
+auto ffStaticUrl = gh + "eugeneware/ffmpeg-static/releases/latest/download/" + ffStaticAsset;
+downloadFileCurlMac(ffStaticUrl, target, installLog);
+if (!target.existsAsFile() || target.getSize() < 1000000)
+{
+target.deleteFile();
 auto zipFile = binDir.getChildFile("ffmpeg.zip");
-runProcessDirect({ "curl", "-fL", "evermeet.cx", "-o", zipFile.getFullPathName() }, dummyOut);
+downloadFileCurlMac("evermeet.cx", zipFile, installLog);
+if (zipFile.existsAsFile() && zipFile.getSize() > 1000000)
 runProcessDirect({ "unzip", "-o", zipFile.getFullPathName(), "-d", binPath }, dummyOut);
-runProcessDirect({ "chmod", "+x", target.getFullPathName() }, dummyOut);
 zipFile.deleteFile();
+}
+prepareMacExecutable(target, installLog);
 }
 updateState("Instalacja narzedzi pobierania (Deno)...", true, false, 0.80f);
 if (!deno.existsAsFile())
 {
 auto target = binDir.getChildFile("deno");
+target.deleteFile();
 auto zipFile = binDir.getChildFile("deno.zip");
-auto arch = captureShellOutput("uname -m");
-auto asset = arch.contains("arm64") ? "deno-aarch64-apple-darwin.zip" : "deno-x86_64-apple-darwin.zip";
+auto asset = isArm ? "deno-aarch64-apple-darwin.zip" : "deno-x86_64-apple-darwin.zip";
 auto url = gh + "denoland/deno/releases/latest/download/" + asset;
-runProcessDirect({ "curl", "-fL", url, "-o", zipFile.getFullPathName() }, dummyOut);
+downloadFileCurlMac(url, zipFile, installLog);
+if (zipFile.existsAsFile() && zipFile.getSize() > 1000000)
 runProcessDirect({ "unzip", "-o", zipFile.getFullPathName(), "-d", binPath }, dummyOut);
-runProcessDirect({ "chmod", "+x", target.getFullPathName() }, dummyOut);
 zipFile.deleteFile();
+prepareMacExecutable(target, installLog);
 }
 #endif
 if (installLog.isNotEmpty())
@@ -799,7 +850,7 @@ outDir.createDirectory();
 auto ytdlp = findExecutableInSystemOrBin(binDir, "yt-dlp");
 auto ffmpeg = findExecutableInSystemOrBin(binDir, "ffmpeg");
 auto deno = findExecutableInSystemOrBin(binDir, "deno");
-if (!ytdlp.existsAsFile() && !gInstallAttemptedInSession)
+if ((!ytdlp.existsAsFile() || !ffmpeg.existsAsFile()) && !gInstallAttemptedInSession)
 {
 ensureToolsInstalled();
 ytdlp = findExecutableInSystemOrBin(binDir, "yt-dlp");
@@ -857,7 +908,7 @@ dlArgs.add("--windows-filenames");
 if (ffmpeg.existsAsFile())
 {
 dlArgs.add("--ffmpeg-location");
-dlArgs.add(ffmpeg.getParentDirectory().getFullPathName());
+dlArgs.add(ffmpeg.getFullPathName());
 }
 if (deno.existsAsFile())
 {
@@ -893,8 +944,9 @@ setStatusAndProgress("Pobieranie... " + juce::String(pctDisp) + "%", fallbackPro
 auto wavFiles = tempDir.findChildFiles(juce::File::findFiles, false, "*.wav");
 if (exitCode != 0 || wavFiles.isEmpty())
 {
+binDir.getChildFile("last_dl_log.txt").replaceWithText("ExitCode: " + juce::String(exitCode) + "\n\n" + dlOut);
 tempDir.deleteRecursively();
-updateState("Blad pobierania - sprawdz link", false, false, 0.0f);
+updateState(extractShortErrorReason(dlOut), false, false, 0.0f);
 return;
 }
 auto tempWav = wavFiles.getFirst();
