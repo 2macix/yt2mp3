@@ -30,6 +30,9 @@ FetchContent_MakeAvailable(juce)
 set(FFTW_SHIM_DIR "${CMAKE_CURRENT_BINARY_DIR}/fftw_shim")
 file(MAKE_DIRECTORY "${FFTW_SHIM_DIR}")
 
+string(ASCII 91 LB)
+string(ASCII 93 RB)
+
 file(WRITE "${FFTW_SHIM_DIR}/fftw3.h" "
 #pragma once
 #include <stddef.h>
@@ -38,7 +41,7 @@ file(WRITE "${FFTW_SHIM_DIR}/fftw3.h" "
 extern \"C\" {
 #endif
 
-typedef double fftw_complex;
+typedef double fftw_complex${LB}2${RB};
 typedef struct fftw_plan_s* fftw_plan;
 
 #define FFTW_FORWARD (-1)
@@ -47,6 +50,8 @@ typedef struct fftw_plan_s* fftw_plan;
 #define FFTW_ESTIMATE (1U << 6)
 
 fftw_plan fftw_plan_dft_1d(int n, fftw_complex* in, fftw_complex* out, int sign, unsigned flags);
+fftw_plan fftw_plan_dft_r2c_1d(int n, double* in, fftw_complex* out, unsigned flags);
+fftw_plan fftw_plan_dft_c2r_1d(int n, fftw_complex* in, double* out, unsigned flags);
 void fftw_execute(const fftw_plan p);
 void fftw_destroy_plan(fftw_plan p);
 void* fftw_malloc(size_t n);
@@ -68,38 +73,22 @@ file(WRITE "${FFTW_SHIM_DIR}/fftw_shim.cpp" "
 
 struct fftw_plan_s
 {
+    int kind;
     int n;
-    fftw_complex* in;
-    fftw_complex* out;
+    fftw_complex* c_in;
+    fftw_complex* c_out;
+    double* r_in;
+    double* r_out;
     int sign;
 };
 
-extern \"C\" {
-
-fftw_plan fftw_plan_dft_1d(int n, fftw_complex* in, fftw_complex* out, int sign, unsigned)
+static void run_fft_complex(std::vector<std::complex<double>>& a, int sign)
 {
-    auto* p = new fftw_plan_s();
-    p->n = n;
-    p->in = in;
-    p->out = out;
-    p->sign = sign;
-    return p;
-}
-
-void fftw_execute(const fftw_plan p)
-{
-    if (!p || p->n <= 0 || !p->in || !p->out)
-        return;
-
-    const int N = p->n;
+    const int N = static_cast<int>(a.size());
     const double twoPi = 6.283185307179586476925286766559;
 
-    if ((N & (N - 1)) == 0)
+    if (N > 1 && (N & (N - 1)) == 0)
     {
-        std::vector<std::complex<double>> a(static_cast<size_t>(N));
-        for (int i = 0; i < N; ++i)
-            a.at(static_cast<size_t>(i)) = std::complex<double>(*(p->in + 2 * i), *(p->in + 2 * i + 1));
-
         int j = 0;
         for (int i = 1; i < N; ++i)
         {
@@ -113,7 +102,7 @@ void fftw_execute(const fftw_plan p)
 
         for (int len = 2; len <= N; len <<= 1)
         {
-            double ang = (p->sign < 0 ? -twoPi : twoPi) / static_cast<double>(len);
+            double ang = (sign < 0 ? -twoPi : twoPi) / static_cast<double>(len);
             std::complex<double> wlen(std::cos(ang), std::sin(ang));
             for (int i = 0; i < N; i += len)
             {
@@ -128,30 +117,112 @@ void fftw_execute(const fftw_plan p)
                 }
             }
         }
-
-        for (int i = 0; i < N; ++i)
-        {
-            *(p->out + 2 * i) = a.at(static_cast<size_t>(i)).real();
-            *(p->out + 2 * i + 1) = a.at(static_cast<size_t>(i)).imag();
-        }
     }
-    else
+    else if (N > 1)
     {
         std::vector<std::complex<double>> res(static_cast<size_t>(N), { 0.0, 0.0 });
         for (int k = 0; k < N; ++k)
         {
             for (int n = 0; n < N; ++n)
             {
-                double ang = (p->sign < 0 ? -twoPi : twoPi) * static_cast<double>(k) * static_cast<double>(n) / static_cast<double>(N);
+                double ang = (sign < 0 ? -twoPi : twoPi) * static_cast<double>(k) * static_cast<double>(n) / static_cast<double>(N);
                 std::complex<double> w(std::cos(ang), std::sin(ang));
-                res.at(static_cast<size_t>(k)) += std::complex<double>(*(p->in + 2 * n), *(p->in + 2 * n + 1)) * w;
+                res.at(static_cast<size_t>(k)) += a.at(static_cast<size_t>(n)) * w;
             }
         }
-        for (int k = 0; k < N; ++k)
+        a = std::move(res);
+    }
+}
+
+extern \"C\" {
+
+fftw_plan fftw_plan_dft_1d(int n, fftw_complex* in, fftw_complex* out, int sign, unsigned)
+{
+    auto* p = new fftw_plan_s();
+    p->kind = 0;
+    p->n = n;
+    p->c_in = in;
+    p->c_out = out;
+    p->r_in = nullptr;
+    p->r_out = nullptr;
+    p->sign = sign;
+    return p;
+}
+
+fftw_plan fftw_plan_dft_r2c_1d(int n, double* in, fftw_complex* out, unsigned)
+{
+    auto* p = new fftw_plan_s();
+    p->kind = 1;
+    p->n = n;
+    p->c_in = nullptr;
+    p->c_out = out;
+    p->r_in = in;
+    p->r_out = nullptr;
+    p->sign = FFTW_FORWARD;
+    return p;
+}
+
+fftw_plan fftw_plan_dft_c2r_1d(int n, fftw_complex* in, double* out, unsigned)
+{
+    auto* p = new fftw_plan_s();
+    p->kind = 2;
+    p->n = n;
+    p->c_in = in;
+    p->c_out = nullptr;
+    p->r_in = nullptr;
+    p->r_out = out;
+    p->sign = FFTW_BACKWARD;
+    return p;
+}
+
+void fftw_execute(const fftw_plan p)
+{
+    if (!p || p->n <= 0)
+        return;
+
+    const int N = p->n;
+    std::vector<std::complex<double>> a(static_cast<size_t>(N), { 0.0, 0.0 });
+
+    if (p->kind == 0 && p->c_in && p->c_out)
+    {
+        for (int i = 0; i < N; ++i)
+            a.at(static_cast<size_t>(i)) = std::complex<double>(p->c_in${LB}i${RB}${LB}0${RB}, p->c_in${LB}i${RB}${LB}1${RB});
+
+        run_fft_complex(a, p->sign);
+
+        for (int i = 0; i < N; ++i)
         {
-            *(p->out + 2 * k) = res.at(static_cast<size_t>(k)).real();
-            *(p->out + 2 * k + 1) = res.at(static_cast<size_t>(k)).imag();
+            p->c_out${LB}i${RB}${LB}0${RB} = a.at(static_cast<size_t>(i)).real();
+            p->c_out${LB}i${RB}${LB}1${RB} = a.at(static_cast<size_t>(i)).imag();
         }
+    }
+    else if (p->kind == 1 && p->r_in && p->c_out)
+    {
+        for (int i = 0; i < N; ++i)
+            a.at(static_cast<size_t>(i)) = std::complex<double>(*(p->r_in + i), 0.0);
+
+        run_fft_complex(a, FFTW_FORWARD);
+
+        const int half = N / 2 + 1;
+        for (int i = 0; i < half; ++i)
+        {
+            p->c_out${LB}i${RB}${LB}0${RB} = a.at(static_cast<size_t>(i)).real();
+            p->c_out${LB}i${RB}${LB}1${RB} = a.at(static_cast<size_t>(i)).imag();
+        }
+    }
+    else if (p->kind == 2 && p->c_in && p->r_out)
+    {
+        const int half = N / 2 + 1;
+        for (int i = 0; i < half && i < N; ++i)
+            a.at(static_cast<size_t>(i)) = std::complex<double>(p->c_in${LB}i${RB}${LB}0${RB}, p->c_in${LB}i${RB}${LB}1${RB});
+
+        for (int i = 1; i < half && (N - i) >= half; ++i)
+            a.at(static_cast<size_t>(N - i)) = std::conj(a.at(static_cast<size_t>(i)));
+
+        run_fft_complex(a, FFTW_BACKWARD);
+
+        for (int i = 0; i < N; ++i)
+            *(p->r_out + i) = a.at(static_cast<size_t>(i)).real();
     }
 }
 
@@ -167,7 +238,7 @@ void* fftw_malloc(size_t n)
 
 fftw_complex* fftw_alloc_complex(size_t n)
 {
-    return static_cast<fftw_complex*>(std::malloc(sizeof(double) * 2 * n));
+    return static_cast<fftw_complex*>(std::malloc(sizeof(fftw_complex) * n));
 }
 
 void fftw_free(void* p)
