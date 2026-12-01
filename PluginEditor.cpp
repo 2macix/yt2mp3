@@ -192,7 +192,7 @@ void YouTubeZapierdalaczAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.setColour(juce::Colour(0xff8b92a8));
     g.setFont(juce::Font(juce::FontOptions(11.5f)));
-    g.drawText("24-bit / 48 kHz WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
+    g.drawText("16 bit / 48 kHz WAV", 20, 38, 300, 16, juce::Justification::centredLeft);
 
     g.setColour(cachedState.isBusy ? juce::Colour(0xfff59e0b)
                                    : (cachedState.isReady ? juce::Colour(0xff10b981) : juce::Colour(0xff4b5563)));
