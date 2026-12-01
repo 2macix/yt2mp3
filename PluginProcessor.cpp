@@ -8,6 +8,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
 #include <keyfinder.h>
 #include <regex>
@@ -126,34 +127,37 @@ namespace
 
     int estimateBpmNativeCpp(const std::vector<float>& monoSamples, double sampleRate)
     {
-        if (monoSamples.size() < static_cast<size_t>(sampleRate * 4.0) || sampleRate <= 0.0)
+        if (monoSamples.size() < (size_t) (sampleRate * 4.0) || sampleRate <= 0.0)
             return 0;
 
-        const int hop = 256;
-        const int win = 512;
-        const int numFrames = static_cast<int>((monoSamples.size() - win) / hop);
+        const size_t hop = 256;
+        const size_t win = 512;
+        if (monoSamples.size() <= win)
+            return 0;
+
+        const size_t numFrames = (monoSamples.size() - win) / hop;
         if (numFrames < 64)
             return 0;
 
-        juce::dsp::FFT fft(9); // 2^9 = 512
+        juce::dsp::FFT fft(9);
         std::vector<float> fftBuf(1024, 0.0f);
         std::vector<float> prevMag(257, 0.0f);
         std::vector<double> onsetEnv(numFrames, 0.0);
 
-        const int binLowMin = juce::jmax(1, static_cast<int>(std::floor(40.0 * win / sampleRate)));
-        const int binLowMax = juce::jmin(256, static_cast<int>(std::ceil(250.0 * win / sampleRate)));
-        const int binHiMin  = juce::jmax(1, static_cast<int>(std::floor(800.0 * win / sampleRate)));
-        const int binHiMax  = juce::jmin(256, static_cast<int>(std::ceil(4500.0 * win / sampleRate)));
+        const size_t binLowMin = (size_t) juce::jmax(1, (int) std::floor(40.0 * (double) win / sampleRate));
+        const size_t binLowMax = (size_t) juce::jmin(256, (int) std::ceil(250.0 * (double) win / sampleRate));
+        const size_t binHiMin  = (size_t) juce::jmax(1, (int) std::floor(800.0 * (double) win / sampleRate));
+        const size_t binHiMax  = (size_t) juce::jmin(256, (int) std::ceil(4500.0 * (double) win / sampleRate));
 
-        for (int f = 0; f < numFrames; ++f)
+        for (size_t f = 0; f < numFrames; ++f)
         {
-            const size_t offset = static_cast<size_t>(f) * hop;
+            const size_t offset = f * hop;
             std::fill(fftBuf.begin(), fftBuf.end(), 0.0f);
 
-            for (int n = 0; n < win; ++n)
+            for (size_t n = 0; n < win; ++n)
             {
-                float w = 0.5f * (1.0f - std::cos(2.0f * juce::MathConstants<float>::pi * n / (win - 1)));
-                fftBuf[static_cast<size_t>(n)] = monoSamples[offset + static_cast<size_t>(n)] * w;
+                float w = 0.5f * (1.0f - std::cos(2.0f * juce::MathConstants<float>::pi * (float) n / (float) (win - 1)));
+                fftBuf[n] = monoSamples[offset + n] * w;
             }
 
             fft.performFrequencyOnlyForwardTransform(fftBuf.data());
@@ -161,36 +165,36 @@ namespace
             double fluxLow = 0.0;
             double fluxHi = 0.0;
 
-            for (int b = binLowMin; b <= binLowMax; ++b)
+            for (size_t b = binLowMin; b <= binLowMax; ++b)
             {
-                float m = std::log1p(fftBuf[static_cast<size_t>(b)]);
-                float diff = m - prevMag[static_cast<size_t>(b)];
+                float m = std::log1p(fftBuf[b]);
+                float diff = m - prevMag[b];
                 if (diff > 0.0f)
-                    fluxLow += diff;
-                prevMag[static_cast<size_t>(b)] = m;
+                    fluxLow += (double) diff;
+                prevMag[b] = m;
             }
 
-            for (int b = binHiMin; b <= binHiMax; ++b)
+            for (size_t b = binHiMin; b <= binHiMax; ++b)
             {
-                float m = std::log1p(fftBuf[static_cast<size_t>(b)]);
-                float diff = m - prevMag[static_cast<size_t>(b)];
+                float m = std::log1p(fftBuf[b]);
+                float diff = m - prevMag[b];
                 if (diff > 0.0f)
-                    fluxHi += diff;
-                prevMag[static_cast<size_t>(b)] = m;
+                    fluxHi += (double) diff;
+                prevMag[b] = m;
             }
 
-            onsetEnv[static_cast<size_t>(f)] = 0.60 * fluxLow + 0.40 * fluxHi;
+            onsetEnv[f] = 0.60 * fluxLow + 0.40 * fluxHi;
         }
 
         double meanEnv = 0.0;
         for (double v : onsetEnv)
             meanEnv += v;
-        meanEnv /= static_cast<double>(numFrames);
+        meanEnv /= (double) numFrames;
 
         for (double& v : onsetEnv)
             v -= meanEnv;
 
-        const double envRate = sampleRate / static_cast<double>(hop);
+        const double envRate = sampleRate / (double) hop;
         const double twoPi = 2.0 * juce::MathConstants<double>::pi;
 
         auto evalCombMag = [&](double bpm) -> double
@@ -203,15 +207,16 @@ namespace
             double re05 = 0.0, im05 = 0.0;
             double re2 = 0.0, im2 = 0.0;
 
-            for (int n = 0; n < numFrames; ++n)
+            for (size_t n = 0; n < numFrames; ++n)
             {
-                double x = onsetEnv[static_cast<size_t>(n)];
-                re1  += x * std::cos(w1 * n);
-                im1  -= x * std::sin(w1 * n);
-                re05 += x * std::cos(w05 * n);
-                im05 -= x * std::sin(w05 * n);
-                re2  += x * std::cos(w2 * n);
-                im2  -= x * std::sin(w2 * n);
+                double x = onsetEnv[n];
+                double dn = (double) n;
+                re1  += x * std::cos(w1 * dn);
+                im1  -= x * std::sin(w1 * dn);
+                re05 += x * std::cos(w05 * dn);
+                im05 -= x * std::sin(w05 * dn);
+                re2  += x * std::cos(w2 * dn);
+                im2  -= x * std::sin(w2 * dn);
             }
 
             double m1 = std::hypot(re1, im1);
@@ -266,38 +271,37 @@ namespace
             return res;
 
         const double sr = reader->sampleRate;
-        const int numCh = static_cast<int>(reader->numChannels);
-        const juce::int64 maxSamples = static_cast<juce::int64>(sr * 120.0);
+        const int numCh = (int) reader->numChannels;
+        const juce::int64 maxSamples = (juce::int64) (sr * 120.0);
         const juce::int64 totalSamples = reader->lengthInSamples;
         const juce::int64 samplesToRead = totalSamples < maxSamples ? totalSamples : maxSamples;
         const juce::int64 startSample = totalSamples > samplesToRead ? (totalSamples - samplesToRead) / 5 : 0;
 
-        juce::AudioBuffer<float> buffer(numCh, static_cast<int>(samplesToRead));
-        if (!reader->read(&buffer, 0, static_cast<int>(samplesToRead), startSample, true, true))
+        juce::AudioBuffer<float> buffer(numCh, (int) samplesToRead);
+        if (!reader->read(&buffer, 0, (int) samplesToRead, startSample, true, true))
             return res;
 
-std::vector mono(static_cast<size_t>(samplesToRead), 0.0f);
-for (int ch = 0; ch < numCh; ++ch)
-{
+        std::vector<float> mono((size_t) samplesToRead, 0.0f);
+        for (int ch = 0; ch < numCh; ++ch)
+        {
 const float* src = buffer.getReadPointer(ch);
 for (juce::int64 i = 0; i < samplesToRead; ++i)
-mono[static_cast<size_t>(i)] += src[i];
+mono[(size_t) i] += src[i];
 }
 if (numCh > 1)
 {
-const float invCh = 1.0f / static_cast(numCh);
+const float invCh = 1.0f / (float) numCh;
 for (float& s : mono)
 s *= invCh;
 }
-// 1. Natywna analiza tonacji silnikiem libKeyFinder (C++)
 try
 {
 KeyFinder::AudioData kfAudio;
-kfAudio.setFrameRate(static_cast(sr));
+kfAudio.setFrameRate((unsigned int) sr);
 kfAudio.setChannels(1);
-kfAudio.addToSampleCount(static_cast(mono.size()));
+kfAudio.addToSampleCount((unsigned int) mono.size());
 for (size_t i = 0; i < mono.size(); ++i)
-kfAudio.setSample(static_cast(i), static_cast(mono[i]));
+kfAudio.setSample((unsigned int) i, (double) mono[i]);
 KeyFinder::KeyFinder kf;
 KeyFinder::key_t detectedKey = kf.keyOfAudio(kfAudio);
 res.key = keyFinderEnumToString(detectedKey);
@@ -306,7 +310,6 @@ catch (...)
 {
 res.key = {};
 }
-// 2. Natywna analiza tempa BPM w C++
 res.bpm = estimateBpmNativeCpp(mono, sr);
 return res;
 }
