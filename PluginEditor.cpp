@@ -85,16 +85,53 @@ namespace
     }
 }
 
+bool UrlTextEditor::keyPressed(const juce::KeyPress& key)
+{
+    if (key.getModifiers().isCommandDown())
+    {
+        auto ch = juce::CharacterFunctions::toLowerCase((juce::juce_wchar) key.getKeyCode());
+        if (ch == 'v')
+        {
+            paste();
+            return true;
+        }
+        if (ch == 'c')
+        {
+            copy();
+            return true;
+        }
+        if (ch == 'x')
+        {
+            cut();
+            return true;
+        }
+        if (ch == 'a')
+        {
+            selectAll();
+            return true;
+        }
+    }
+    return juce::TextEditor::keyPressed(key);
+}
+
+void UrlTextEditor::mouseDown(const juce::MouseEvent& event)
+{
+    grabKeyboardFocus();
+    juce::TextEditor::mouseDown(event);
+}
+
 ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYtScAudioProcessor& p)
     : AudioProcessorEditor(&p), audioProcessor(p)
 {
     setSize(480, 340);
+    setWantsKeyboardFocus(true);
 
     urlInput.setMultiLine(false);
     urlInput.setReturnKeyStartsNewLine(false);
     urlInput.setScrollbarsShown(false);
     urlInput.setCaretVisible(true);
     urlInput.setPopupMenuEnabled(true);
+    urlInput.setWantsKeyboardFocus(true);
     urlInput.setTextToShowWhenEmpty("Wklej link z YouTube lub SoundCloud (https://...)", juce::Colour(0xff6b7280));
     urlInput.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff161822));
     urlInput.setColour(juce::TextEditor::textColourId, juce::Colours::white);
@@ -123,6 +160,12 @@ ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYt
     if (clip.startsWithIgnoreCase("http://") || clip.startsWithIgnoreCase("https://"))
         urlInput.setText(clip, false);
 
+    juce::MessageManager::callAsync([this]
+    {
+        if (urlInput.isShowing())
+            urlInput.grabKeyboardFocus();
+    });
+
     cachedState = audioProcessor.getStateSnapshot();
     startTimer(35);
 }
@@ -130,6 +173,32 @@ ZaqrwiaczYtScAudioProcessorEditor::ZaqrwiaczYtScAudioProcessorEditor(ZaqrwiaczYt
 ZaqrwiaczYtScAudioProcessorEditor::~ZaqrwiaczYtScAudioProcessorEditor()
 {
     stopTimer();
+}
+
+bool ZaqrwiaczYtScAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
+{
+    if (key.getModifiers().isCommandDown())
+    {
+        auto ch = juce::CharacterFunctions::toLowerCase((juce::juce_wchar) key.getKeyCode());
+        if (ch == 'v')
+        {
+            urlInput.grabKeyboardFocus();
+            urlInput.paste();
+            return true;
+        }
+        if (ch == 'a')
+        {
+            urlInput.grabKeyboardFocus();
+            urlInput.selectAll();
+            return true;
+        }
+        if (ch == 'c')
+        {
+            urlInput.copy();
+            return true;
+        }
+    }
+    return juce::AudioProcessorEditor::keyPressed(key);
 }
 
 void ZaqrwiaczYtScAudioProcessorEditor::triggerDownload()
@@ -211,7 +280,7 @@ void ZaqrwiaczYtScAudioProcessorEditor::paint(juce::Graphics& g)
                                    : (cachedState.isReady ? juce::Colour(0xff10b981) : juce::Colour(0xff4b5563)));
     g.fillEllipse((float) (getWidth() - 32), 22.0f, 10.0f, 10.0f);
 
-    juce::Rectangle<float> metaCard(20.0f, 118.0f, (float) (getWidth() - 40), 74.0f);
+    auto metaCard = dragAreaBounds.toFloat().withY(118.0f);
     g.setColour(juce::Colour(0xff161822));
     g.fillRoundedRectangle(metaCard, 10.0f);
     g.setColour(juce::Colour(0xff262a3a));
@@ -231,41 +300,34 @@ void ZaqrwiaczYtScAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText(cachedState.bpmText, 36, 148, 138, 28, juce::Justification::centredLeft);
 
     auto keyDisplay = formatKeyForDisplay(cachedState.keyText);
-    g.setFont(juce::Font(juce::FontOptions(keyDisplay.length() > 18 ? 14.5f : 16.5f, juce::Font::bold)));
-    g.drawText(keyDisplay, (int) splitX + 16, 148, getWidth() - (int) splitX - 42, 28, juce::Justification::centredLeft, true);
-
-    auto dropRect = dragAreaBounds.toFloat();
-    float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
-
-    if (isFileDraggedOver)
-    {
-        g.setColour(juce::Colour(0xff7c5cff).withAlpha(0.24f));
-        g.fillRoundedRectangle(dropRect, 10.0f);
-        g.setColour(juce::Colour(0xff9d84ff));
-        g.drawRoundedRectangle(dropRect, 10.0f, 2.0f);
-
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-        g.drawText("Upusc plik audio aby sprawdzic Tempo i Tonacje", dragAreaBounds, juce::Justification::centred);
-    }
-    else if (cachedState.isReady && cachedState.readyFile.existsAsFile())
-    {
-        float bgAlpha = 0.14f + 0.16f * pulse + (isHoveringDragZone ? 0.08f : 0.0f);
-        float borderAlpha = 0.45f + 0.55f * pulse;
-
-        g.setColour(juce::Colour(0xff10b981).withAlpha(bgAlpha));
-        g.fillRoundedRectangle(dropRect, 10.0f);
-
-        g.setColour(juce::Colour(0xff10b981).withAlpha(borderAlpha));
-        g.drawRoundedRectangle(dropRect, 10.0f, isHoveringDragZone ? 2.4f : (1.4f + 1.0f * pulse));
-
-        g.setColour(juce::Colours::white);
-        g.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::bold)));
-        g.drawText(cachedState.readyFile.getFileName(),
-                   dragAreaBounds.reduced(14, 0).withTrimmedBottom(20),
-                   juce::Justification::centred, true);
-
-        g.setColour(juce::Colour(0xff6ee7b7));
+g.setFont(juce::Font(juce::FontOptions(keyDisplay.length() > 18 ? 14.5f : 16.5f, juce::Font::bold)));
+g.drawText(keyDisplay, (int) splitX + 16, 148, getWidth() - (int) splitX - 42, 28, juce::Justification::centredLeft, true);
+auto dropRect = dragAreaBounds.toFloat();
+float pulse = 0.5f + 0.5f * std::sin(pulsePhase);
+if (isFileDraggedOver)
+{
+g.setColour(juce::Colour(0xff7c5cff).withAlpha(0.24f));
+g.fillRoundedRectangle(dropRect, 10.0f);
+g.setColour(juce::Colour(0xff9d84ff));
+g.drawRoundedRectangle(dropRect, 10.0f, 2.0f);
+g.setColour(juce::Colours::white);
+g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+g.drawText("Upusc plik audio aby sprawdzic Tempo i Tonacje", dragAreaBounds, juce::Justification::centred);
+}
+else if (cachedState.isReady && cachedState.readyFile.existsAsFile())
+{
+float bgAlpha = 0.14f + 0.16f * pulse + (isHoveringDragZone ? 0.08f : 0.0f);
+float borderAlpha = 0.45f + 0.55f * pulse;
+g.setColour(juce::Colour(0xff10b981).withAlpha(bgAlpha));
+g.fillRoundedRectangle(dropRect, 10.0f);
+g.setColour(juce::Colour(0xff10b981).withAlpha(borderAlpha));
+g.drawRoundedRectangle(dropRect, 10.0f, isHoveringDragZone ? 2.4f : (1.4f + 1.0f * pulse));
+g.setColour(juce::Colours::white);
+g.setFont(juce::Font(juce::FontOptions(13.5f, juce::Font::bold)));
+g.drawText(cachedState.readyFile.getFileName(),
+dragAreaBounds.reduced(14, 0).withTrimmedBottom(20),
+juce::Justification::centred, true);
+g.setColour(juce::Colour(0xff6ee7b7));
 g.setFont(juce::Font(juce::FontOptions(11.5f)));
 g.drawText("Zlap i przeciagnij do DAW (lub upusc inny plik audio)",
 dragAreaBounds.reduced(14, 0).withTrimmedTop(24),
